@@ -3,6 +3,12 @@ region                    = "europe-west1"
 log_bucket_location       = "global"
 log_bucket_retention_days = 30
 
+# Optional cold GCS archive sink for low-cost 365-day SOC2 audit log retention
+enable_audit_archive_sink                 = false
+audit_archive_storage_class               = "ARCHIVE"
+audit_archive_retention_days              = 365
+exclude_archived_data_access_from_default = false
+
 # Optional custom log exclusions (merged with default system exclusions)
 log_exclusions = {
   # "exclude-app-healthz" = {

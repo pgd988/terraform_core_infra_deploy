@@ -27,6 +27,28 @@ variable "additional_ssl_domains" {
   default     = []
 }
 
+variable "ssl_policy_profile" {
+  description = "GCP SSL policy cipher profile: MODERN (default), RESTRICTED, or FIPS_202205."
+  type        = string
+  default     = "MODERN"
+
+  validation {
+    condition     = contains(["MODERN", "RESTRICTED", "FIPS_202205"], var.ssl_policy_profile)
+    error_message = "ssl_policy_profile must be MODERN, RESTRICTED, or FIPS_202205 (legacy COMPATIBLE is disallowed)."
+  }
+}
+
+variable "ssl_policy_min_tls_version" {
+  description = "Minimum TLS protocol version enforced by the Load Balancer SSL policy: TLS_1_2 (default) or TLS_1_3 (requires RESTRICTED profile)."
+  type        = string
+  default     = "TLS_1_2"
+
+  validation {
+    condition     = contains(["TLS_1_2", "TLS_1_3"], var.ssl_policy_min_tls_version)
+    error_message = "ssl_policy_min_tls_version must be TLS_1_2 or TLS_1_3 (TLS_1_0 and TLS_1_1 are disallowed)."
+  }
+}
+
 variable "zone" {
   description = "Fallback GCP zone when neg_zones is empty."
   type        = string

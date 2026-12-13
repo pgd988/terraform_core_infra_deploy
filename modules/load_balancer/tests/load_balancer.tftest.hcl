@@ -53,6 +53,16 @@ run "verify_managed_ssl_certificate_domains_and_hashed_name" {
     condition     = length(google_compute_target_https_proxy.https_proxy[0].ssl_certificates) == 1
     error_message = "HTTPS proxy must attach the Google-managed SSL certificate."
   }
+
+  assert {
+    condition     = google_compute_ssl_policy.default[0].min_tls_version == "TLS_1_2"
+    error_message = "SSL policy must default min_tls_version to TLS_1_2."
+  }
+
+  assert {
+    condition     = google_compute_ssl_policy.default[0].profile == "MODERN"
+    error_message = "SSL policy must default profile to MODERN."
+  }
 }
 
 run "verify_domain_change_rotates_certificate_name" {
@@ -79,4 +89,46 @@ run "verify_disabled_when_create_lb_false" {
     condition     = length(google_compute_managed_ssl_certificate.default) == 0
     error_message = "No managed SSL certificate should be created when create_lb is false."
   }
+
+  assert {
+    condition     = length(google_compute_ssl_policy.default) == 0
+    error_message = "No SSL policy should be created when create_lb is false."
+  }
+}
+
+run "reject_legacy_tls_1_0" {
+  command = plan
+
+  variables {
+    ssl_policy_min_tls_version = "TLS_1_0"
+  }
+
+  expect_failures = [
+    var.ssl_policy_min_tls_version,
+  ]
+}
+
+run "reject_legacy_compatible_profile" {
+  command = plan
+
+  variables {
+    ssl_policy_profile = "COMPATIBLE"
+  }
+
+  expect_failures = [
+    var.ssl_policy_profile,
+  ]
+}
+
+run "reject_tls_1_3_without_restricted_profile" {
+  command = plan
+
+  variables {
+    ssl_policy_profile         = "MODERN"
+    ssl_policy_min_tls_version = "TLS_1_3"
+  }
+
+  expect_failures = [
+    google_compute_ssl_policy.default,
+  ]
 }

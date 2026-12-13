@@ -1,0 +1,23 @@
+project_id                           = "your-gcp-project-id"
+region                               = "europe-west1"
+state_bucket                         = "your-unique-terraform-state-bucket"
+billing_account_id                   = "000000-000000-000000"
+currency_code                        = "USD"
+general_budget_amount                = 500
+current_spend_thresholds             = [0.5, 0.8, 0.9, 1.0]
+forecasted_spend_thresholds          = [0.8, 1.0]
+use_monitoring_notification_channels = true
+enable_project_level_recipients      = true
+enable_soc2_compliance               = false
+logging_budget_amount                = 50
+
+# Optional Pub/Sub topic for automated FinOps webhooks:
+# pubsub_topic = "projects/your-gcp-project-id/topics/billing-budget-alerts"
+
+service_budgets = {
+  # ai_api_cap = {
+  #   display_name = "ai-api-monthly-budget"
+  #   amount       = 100
+  #   service_ids  = ["services/0895-BBE2-0310"] # Example: Vertex AI
+  # }
+}

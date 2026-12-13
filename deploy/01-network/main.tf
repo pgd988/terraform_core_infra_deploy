@@ -5,7 +5,11 @@ module "vpc" {
   network_name                   = var.network_name
   region                         = var.region
   subnets                        = var.subnets
-  enable_flow_logs               = var.enable_soc2_compliance
+  enable_flow_logs               = coalesce(var.enable_flow_logs, var.enable_soc2_compliance)
+  flow_logs_aggregation_interval = var.flow_logs_aggregation_interval
+  flow_logs_sampling             = var.flow_logs_sampling
+  flow_logs_metadata             = var.flow_logs_metadata
+  flow_logs_filter_expr          = var.flow_logs_filter_expr
   enable_cloud_nat               = var.enable_soc2_compliance || var.enable_cloud_nat
   enable_private_services_access = var.enable_private_services_access
 }
@@ -26,7 +30,11 @@ module "sandbox_vpc" {
   network_name                   = var.sandbox_network_name
   region                         = var.region
   subnets                        = var.sandbox_subnets
-  enable_flow_logs               = var.enable_soc2_compliance
+  enable_flow_logs               = var.enable_sandbox_flow_logs
+  flow_logs_aggregation_interval = var.flow_logs_aggregation_interval
+  flow_logs_sampling             = var.flow_logs_sampling
+  flow_logs_metadata             = var.flow_logs_metadata
+  flow_logs_filter_expr          = var.flow_logs_filter_expr
   enable_cloud_nat               = false
   enable_private_services_access = false
 }

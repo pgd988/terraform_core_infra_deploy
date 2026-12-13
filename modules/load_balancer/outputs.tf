@@ -12,3 +12,8 @@ output "ssl_certificate_name" {
   description = "Deterministic domain-hashed name of the Google-managed SSL certificate."
   value       = var.create_lb ? google_compute_managed_ssl_certificate.default[0].name : null
 }
+
+output "ssl_policy_id" {
+  description = "ID of the TLS 1.2+ SSL policy attached to the HTTPS proxy."
+  value       = var.create_lb ? google_compute_ssl_policy.default[0].id : null
+}

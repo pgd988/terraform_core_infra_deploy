@@ -32,6 +32,22 @@ resource "google_compute_managed_ssl_certificate" "default" {
   }
 }
 
+resource "google_compute_ssl_policy" "default" {
+  count           = var.create_lb ? 1 : 0
+  project         = var.project_id
+  name            = "${local.ssl_cert_prefix}-ssl-policy"
+  description     = "Enforces minimum ${var.ssl_policy_min_tls_version} (${var.ssl_policy_profile} profile) on the HTTPS Load Balancer"
+  profile         = var.ssl_policy_profile
+  min_tls_version = var.ssl_policy_min_tls_version
+
+  lifecycle {
+    precondition {
+      condition     = var.ssl_policy_min_tls_version != "TLS_1_3" || var.ssl_policy_profile == "RESTRICTED"
+      error_message = "GCP requires ssl_policy_profile = \"RESTRICTED\" when ssl_policy_min_tls_version = \"TLS_1_3\"."
+    }
+  }
+}
+
 # ==========================================
 # Load Balancer Components
 # ==========================================
@@ -61,6 +77,7 @@ resource "google_compute_target_https_proxy" "https_proxy" {
   name             = "app-https-proxy"
   url_map          = google_compute_url_map.url_map[0].id
   ssl_certificates = [google_compute_managed_ssl_certificate.default[0].id]
+  ssl_policy       = google_compute_ssl_policy.default[0].id
 }
 
 resource "google_compute_global_forwarding_rule" "https_forwarding_rule" {

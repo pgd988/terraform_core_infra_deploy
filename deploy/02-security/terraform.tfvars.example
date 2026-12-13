@@ -3,6 +3,11 @@ region                      = "europe-west1"
 enable_soc2_compliance      = false
 enable_vpc_service_controls = false
 
+# Optional FinOps tuning when enable_soc2_compliance = true:
+# enable_data_read_audit_logs = true
+# audit_log_services          = ["storage.googleapis.com", "cloudsql.googleapis.com", "secretmanager.googleapis.com", "kms.googleapis.com", "iam.googleapis.com", "container.googleapis.com"]
+# data_read_exempted_members  = ["serviceAccount:gke-node-sa@your-gcp-project-id.iam.gserviceaccount.com"]
+
 # Example secret containers (values are always populated out-of-band in GCP Console / CLI)
 secrets = [
   "EXAMPLE_APP_DB_PASSWORD",

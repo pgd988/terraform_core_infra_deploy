@@ -13,6 +13,9 @@ state_bucket = "your-unique-terraform-state-bucket"
 main_domain  = "example.com"
 
 # Optional Security / Billing Settings
+# Note: enable_soc2_compliance = true enables scoped Cloud Audit Logs, VPC Flow Logs
+# (INTERVAL_5_MIN, 10% sampling), CMEK, Confidential Compute, and a $50/mo Cloud Logging
+# budget guardrail. Each control can be individually tuned/overridden in its layer's tfvars.
 enable_soc2_compliance = false
 
 # ==============================================================================
@@ -40,8 +43,8 @@ enable_gke_addons        = false
 enable_lb                = false
 enable_firebase          = false
 enable_storage           = false
-enable_budget            = false
 enable_monitoring        = false
+enable_budget            = false
 
 # Shared Observability Defaults
 trace_latency_threshold_ms = 100

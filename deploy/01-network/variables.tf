@@ -16,9 +16,45 @@ variable "network_name" {
 }
 
 variable "enable_soc2_compliance" {
-  description = "Enable SOC2 networking defaults (flow logs + Cloud NAT)."
+  description = "Enable SOC2 networking defaults (Flow Logs + Cloud NAT unless individually overridden)."
   type        = bool
   default     = false
+}
+
+variable "enable_flow_logs" {
+  description = "Optional explicit override for primary VPC Flow Logs (defaults to enable_soc2_compliance when null)."
+  type        = bool
+  default     = null
+}
+
+variable "enable_sandbox_flow_logs" {
+  description = "Opt-in toggle for Flow Logs on sandbox_vpc (kept false by default to avoid extra logging spend)."
+  type        = bool
+  default     = false
+}
+
+variable "flow_logs_aggregation_interval" {
+  description = "VPC Flow Logs aggregation interval (defaults to INTERVAL_5_MIN for FinOps)."
+  type        = string
+  default     = "INTERVAL_5_MIN"
+}
+
+variable "flow_logs_sampling" {
+  description = "VPC Flow Logs sampling rate between 0.0 and 1.0 (defaults to 0.1 = 10%)."
+  type        = number
+  default     = 0.1
+}
+
+variable "flow_logs_metadata" {
+  description = "VPC Flow Logs metadata mode (INCLUDE_ALL_METADATA, EXCLUDE_ALL_METADATA, or CUSTOM_METADATA)."
+  type        = string
+  default     = "INCLUDE_ALL_METADATA"
+}
+
+variable "flow_logs_filter_expr" {
+  description = "Optional CEL filter expression for VPC Flow Logs."
+  type        = string
+  default     = null
 }
 
 variable "enable_cloud_nat" {

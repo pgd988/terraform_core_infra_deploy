@@ -105,5 +105,6 @@ Layers automatically resolve upstream outputs using `data "terraform_remote_stat
 - `10-gke-addons` → reads `gke_cluster_endpoint`, `gke_cluster_ca_certificate`, `node_locations`, and `gke_default_pool_env_label` from `09-gke`
 - `11-load-balancer` → reads `rmq_instance_group_id` from `08-vms` *(when `enable_rmq_vm = true`)*
 - `13-storage` → reads `kms_key_id` from `02-security` *(when `enable_soc2_compliance = true`)*
+- `15-budget` → reads `notification_channel_ids` from `14-monitoring` *(when `use_monitoring_notification_channels = true`)*
 
 Because of these dependencies, always apply upstream layers before downstream layers (which `deploy/runner.sh` enforces automatically from `00` to `15`).

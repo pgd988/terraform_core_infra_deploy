@@ -33,6 +33,18 @@ variable "additional_ssl_domains" {
   default     = []
 }
 
+variable "ssl_policy_profile" {
+  description = "GCP SSL policy cipher profile: MODERN (default), RESTRICTED, or FIPS_202205."
+  type        = string
+  default     = "MODERN"
+}
+
+variable "ssl_policy_min_tls_version" {
+  description = "Minimum TLS protocol version enforced on the HTTPS Load Balancer: TLS_1_2 (default) or TLS_1_3."
+  type        = string
+  default     = "TLS_1_2"
+}
+
 variable "lb_name" {
   type    = string
   default = "app-url-map"

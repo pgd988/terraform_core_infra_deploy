@@ -13,8 +13,11 @@ data "google_project" "current" {
 module "soc2_compliance" {
   source = "../../modules/soc2_compliance"
 
-  project_id                = var.project_id
-  enable_project_audit_logs = var.enable_soc2_compliance
+  project_id                  = var.project_id
+  enable_project_audit_logs   = coalesce(var.enable_project_audit_logs, var.enable_soc2_compliance)
+  audit_log_services          = var.audit_log_services
+  enable_data_read_audit_logs = var.enable_data_read_audit_logs
+  data_read_exempted_members  = var.data_read_exempted_members
 }
 
 module "kms" {
@@ -22,7 +25,7 @@ module "kms" {
 
   project_id  = var.project_id
   region      = var.region
-  enable_cmek = var.enable_soc2_compliance
+  enable_cmek = coalesce(var.enable_cmek, var.enable_soc2_compliance)
 }
 
 module "vpc_service_controls" {

@@ -33,9 +33,10 @@ resource "google_compute_subnetwork" "subnetwork" {
   dynamic "log_config" {
     for_each = (var.enable_flow_logs || each.value.enable_flow_logs) ? [1] : []
     content {
-      aggregation_interval = "INTERVAL_5_SEC"
-      flow_sampling        = 0.5
-      metadata             = "INCLUDE_ALL_METADATA"
+      aggregation_interval = var.flow_logs_aggregation_interval
+      flow_sampling        = var.flow_logs_sampling
+      metadata             = var.flow_logs_metadata
+      filter_expr          = var.flow_logs_filter_expr
     }
   }
 }

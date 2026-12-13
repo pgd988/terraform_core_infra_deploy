@@ -33,8 +33,8 @@ ORDERED_MODULES=(
   "11-load-balancer"
   "12-firebase"
   "13-storage"
-  "14-budget"
-  "15-monitoring"
+  "14-monitoring"
+  "15-budget"
 )
 
 if [ -n "${TF_PLUGIN_CACHE_DIR:-}" ]; then
@@ -85,8 +85,8 @@ is_module_enabled() {
     11-load-balancer)     var_name="enable_lb" ;;
     12-firebase)          var_name="enable_firebase" ;;
     13-storage)           var_name="enable_storage" ;;
-    14-budget)            var_name="enable_budget" ;;
-    15-monitoring)        var_name="enable_monitoring" ;;
+    14-monitoring)        var_name="enable_monitoring" ;;
+    15-budget)            var_name="enable_budget" ;;
     *)                    return 0 ;;
   esac
 

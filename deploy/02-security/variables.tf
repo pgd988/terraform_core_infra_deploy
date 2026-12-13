@@ -10,9 +10,46 @@ variable "region" {
 }
 
 variable "enable_soc2_compliance" {
-  description = "Enable SOC2 project audit logging and CMEK encryption keys."
+  description = "Top-level SOC2 compliance switch (enables scoped audit logs and CMEK unless individually overridden)."
   type        = bool
   default     = false
+}
+
+variable "enable_project_audit_logs" {
+  description = "Optional per-layer override for Cloud Audit Logs (defaults to enable_soc2_compliance when null)."
+  type        = bool
+  default     = null
+}
+
+variable "enable_cmek" {
+  description = "Optional per-layer override for Cloud KMS CMEK keyring/key (defaults to enable_soc2_compliance when null)."
+  type        = bool
+  default     = null
+}
+
+variable "audit_log_services" {
+  description = "GCP services to audit when project audit logs are enabled (set [\"allServices\"] if required by your auditor)."
+  type        = list(string)
+  default = [
+    "storage.googleapis.com",
+    "cloudsql.googleapis.com",
+    "secretmanager.googleapis.com",
+    "kms.googleapis.com",
+    "iam.googleapis.com",
+    "container.googleapis.com"
+  ]
+}
+
+variable "enable_data_read_audit_logs" {
+  description = "Include DATA_READ audit logs alongside ADMIN_READ and DATA_WRITE."
+  type        = bool
+  default     = true
+}
+
+variable "data_read_exempted_members" {
+  description = "Optional IAM identities exempted from high-volume DATA_READ audit logs (e.g., telemetry SAs)."
+  type        = list(string)
+  default     = []
 }
 
 variable "enable_vpc_service_controls" {
