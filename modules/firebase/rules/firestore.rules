@@ -1,0 +1,313 @@
+rules_version = '2';
+
+// =============================================================================
+// Cloud Firestore Security Rules — Default-Deny Infrastructure Template
+// =============================================================================
+//
+// Purpose:
+//   Baseline security rules deployed by Infrastructure-as-Code (Terraform) for
+//   newly provisioned Cloud Firestore databases. All client SDK reads and
+//   writes are denied by default until downstream application teams define
+//   explicit, schema-validated collection rules.
+//
+// Security Invariants:
+//   1. Default Deny: Every path is denied unless explicitly allowed.
+//   2. Server-Trusted Authority: Roles and privileges MUST be derived from
+//      Firebase Auth Custom Claims (`request.auth.token`), never from
+//      client-supplied document data (`request.resource.data`).
+//   3. Validator Function Pattern: Every `create` and `update` rule MUST call
+//      a domain validator function to prevent "Update Bypass" vulnerabilities.
+//   4. Resource Exhaustion / DoS Protection: Every string, list, and map field
+//      MUST enforce explicit upper size bounds.
+//   5. PII Separation ("No Mixed Content"): Collections containing PII (e.g.,
+//      email, phone, address) MUST restrict reads strictly to the document
+//      owner or verified administrators—never blanket `isAuthenticated()`.
+//
+// =============================================================================
+// Assumed Data Model (Active Rules & Reference Example)
+// =============================================================================
+//
+// Active Rules:
+//   - None. All collections and subcollections are locked down by the global
+//     default-deny rule (`match /{document=**}`).
+//
+// Reference Example Collection (commented out below):
+//   Collection: users
+//   Document ID: {userId} (must match Firebase Auth UID)
+//   Fields:
+//     - uid: string (required, immutable, 1..128 chars, must equal userId)
+//     - displayName: string (required, 1..100 chars)
+//     - email: string (required, immutable for non-admins, valid email format,
+//       3..254 chars, must match request.auth.token.email on self-create)
+//     - role: string (required, immutable for non-admins, enum: ['member', 'admin'],
+//       restricted to 'member' on self-create)
+//     - createdAt: timestamp (required, immutable, server timestamp on create)
+//     - updatedAt: timestamp (required, server timestamp on create and update)
+//     - photoUrl: string (optional, HTTPS URL, 8..2048 chars)
+//
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // Helper Functions — Authentication & Authorization
+    // =========================================================================
+
+    // Check if the request is from an authenticated Firebase Auth user
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user has a verified email address
+    function hasVerifiedEmail() {
+      return isAuthenticated() &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true;
+    }
+
+    // Check if the authenticated user holds a server-minted admin custom claim
+    // (Set exclusively via Firebase Admin SDK; never trust client document data)
+    function isAdmin() {
+      return hasVerifiedEmail() &&
+             'admin' in request.auth.token &&
+             request.auth.token.admin == true;
+    }
+
+    // Check if the authenticated user matches the path userId parameter
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Check if the user has a verified email and matches the path userId
+    function isVerifiedOwner(userId) {
+      return hasVerifiedEmail() && request.auth.uid == userId;
+    }
+
+    // Check if the authenticated user owns an existing document via its 'uid' field
+    function isDocOwner() {
+      return isAuthenticated() &&
+             resource != null &&
+             'uid' in resource.data &&
+             resource.data.uid is string &&
+             request.auth.uid == resource.data.uid;
+    }
+
+    // Verify the 'uid' field is present and matches the caller on create
+    function uidUnchanged() {
+      return isAuthenticated() &&
+             'uid' in request.resource.data &&
+             request.resource.data.uid is string &&
+             request.resource.data.uid == request.auth.uid;
+    }
+
+    // Ensure the 'uid' field is present and unmodified on update
+    function uidNotModified() {
+      return resource != null &&
+             'uid' in resource.data &&
+             'uid' in request.resource.data &&
+             request.resource.data.uid is string &&
+             request.resource.data.uid == resource.data.uid;
+    }
+
+    // =========================================================================
+    // Helper Functions — Schema & Data Validation
+    // =========================================================================
+
+    // Enforce strict field allow-list (prevents schema pollution)
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Enforce presence of all required fields
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Ensure none of the specified immutable fields were added, altered, or removed
+    function areImmutableFieldsUnchanged(fields) {
+      return resource != null &&
+             !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate required string field type and length bounds (DoS protection)
+    function validStringLength(field, minLen, maxLen) {
+      return field in request.resource.data &&
+             request.resource.data[field] is string &&
+             request.resource.data[field].size() >= minLen &&
+             request.resource.data[field].size() <= maxLen;
+    }
+
+    // Validate optional string field if present (must match type and length bounds)
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+             (request.resource.data[field] is string &&
+              request.resource.data[field].size() >= minLen &&
+              request.resource.data[field].size() <= maxLen);
+    }
+
+    // Validate email format with RFC 5321 maximum length bound (254 chars)
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() >= 3 &&
+             email.size() <= 254 &&
+             email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // Validate HTTPS URL format with length bound (2048 chars; HTTPS-only)
+    function isValidUrl(url) {
+      return url is string &&
+             url.size() >= 8 &&
+             url.size() <= 2048 &&
+             url.matches("^https://\\S+$");
+    }
+
+    // Validate that a field is a positive number (int or float)
+    function isPositive(field) {
+      return field in request.resource.data &&
+             request.resource.data[field] is number &&
+             request.resource.data[field] > 0;
+    }
+
+    // Validate that a field is a positive integer within a safe upper bound
+    function isPositiveInt(field, maxVal) {
+      return field in request.resource.data &&
+             request.resource.data[field] is int &&
+             request.resource.data[field] > 0 &&
+             request.resource.data[field] <= maxVal;
+    }
+
+    // Validate list type and maximum element count (DoS protection)
+    function isValidList(listData, maxSize) {
+      return listData is list && listData.size() <= maxSize;
+    }
+
+    // Validate nested map type and strict key allow-list
+    function isValidMap(mapData, allowedKeys) {
+      return mapData is map && mapData.keys().hasOnly(allowedKeys);
+    }
+
+    // Validate that a field equals the server request timestamp (prevents spoofing)
+    function isServerTimestamp(field) {
+      return field in request.resource.data &&
+             request.resource.data[field] is timestamp &&
+             request.resource.data[field] == request.time;
+    }
+
+    // Validate that a timestamp is within the last 5 minutes and not in the future
+    function isRecent(ts) {
+      return ts is timestamp &&
+             ts > request.time - duration.value(5, 'm') &&
+             ts <= request.time;
+    }
+
+    // Validate a user-scoped resource path (blocks traversal and cross-user paths)
+    function isScopedPath(path) {
+      let segments = (path is string && path.size() > 0 && path.size() <= 512)
+        ? path.split('/')
+        : [];
+      return isAuthenticated() &&
+             path is string &&
+             path.size() > 0 &&
+             path.size() <= 512 &&
+             path.matches("^[a-zA-Z0-9._/-]+$") &&
+             !path.matches(".*(\\.\\.|//).*") &&
+             !path.matches(".*/$") &&
+             segments.size() >= 3 &&
+             segments[0] == 'users' &&
+             segments[1] == request.auth.uid;
+    }
+
+    // =========================================================================
+    // Example Domain Validator & Collection Pattern (Commented Out by Default)
+    // =========================================================================
+    //
+    // Downstream projects should uncomment, adapt, and test collection rules
+    // with the Firebase Local Emulator Suite before deploying to production.
+    //
+    // CRITICAL RULES WHEN EXTENDING THIS TEMPLATE:
+    //   - Always invoke your domain validator in BOTH `create` and `update`.
+    //   - Never allow non-admin users to self-assign or modify role/permission fields.
+    //   - Never expose PII fields via blanket `allow read: if isAuthenticated();`.
+    //   - Keep the global default-deny catch-all at the bottom of this file.
+    //
+    // function isValidUser(data, userId) {
+    //   return hasOnlyAllowedFields([
+    //            'uid',
+    //            'displayName',
+    //            'email',
+    //            'role',
+    //            'createdAt',
+    //            'updatedAt',
+    //            'photoUrl'
+    //          ]) &&
+    //          hasRequiredFields([
+    //            'uid',
+    //            'displayName',
+    //            'email',
+    //            'role',
+    //            'createdAt',
+    //            'updatedAt'
+    //          ]) &&
+    //          data.uid is string &&
+    //          data.uid.size() >= 1 &&
+    //          data.uid.size() <= 128 &&
+    //          data.uid == userId &&
+    //          validStringLength('displayName', 1, 100) &&
+    //          isValidEmail(data.email) &&
+    //          data.role is string &&
+    //          data.role in ['member', 'admin'] &&
+    //          data.createdAt is timestamp &&
+    //          data.updatedAt is timestamp &&
+    //          (!('photoUrl' in data) || isValidUrl(data.photoUrl));
+    // }
+    //
+    // match /users/{userId} {
+    //   // PII protection: restrict reads strictly to the verified owner or an admin
+    //   allow read: if isVerifiedOwner(userId) || isAdmin();
+    //
+    //   // Verified users may create only their own profile with the lowest-privilege
+    //   // role ('member'), matching auth email and server timestamps.
+    //   allow create: if isValidUser(request.resource.data, userId) &&
+    //                    isServerTimestamp('createdAt') &&
+    //                    isServerTimestamp('updatedAt') &&
+    //                    (
+    //                      (
+    //                        isVerifiedOwner(userId) &&
+    //                        uidUnchanged() &&
+    //                        request.resource.data.role == 'member' &&
+    //                        'email' in request.auth.token &&
+    //                        request.resource.data.email == request.auth.token.email
+    //                      ) ||
+    //                      isAdmin()
+    //                    );
+    //
+    //   // Verified owners may update mutable profile fields only; immutable and
+    //   // sensitive fields ('uid', 'createdAt', 'role', 'email') remain locked.
+    //   // Domain validation is enforced identically on update to block bypasses.
+    //   allow update: if isValidUser(request.resource.data, userId) &&
+    //                    uidNotModified() &&
+    //                    areImmutableFieldsUnchanged(['uid', 'createdAt']) &&
+    //                    isServerTimestamp('updatedAt') &&
+    //                    (
+    //                      (
+    //                        isVerifiedOwner(userId) &&
+    //                        areImmutableFieldsUnchanged(['role', 'email'])
+    //                      ) ||
+    //                      isAdmin()
+    //                    );
+    //
+    //   // Restrict deletion to verified admins (or backend Admin SDK workflows)
+    //   allow delete: if isAdmin();
+    // }
+
+    // =========================================================================
+    // Global Default Deny
+    // =========================================================================
+    // Explicitly deny all reads and writes to any path not matched by an
+    // explicit allow rule above (including all unconfigured subcollections).
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

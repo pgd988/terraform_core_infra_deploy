@@ -1,0 +1,7 @@
+project_id                     = "your-gcp-project-id"
+region                         = "europe-west1"
+network_name                   = "core-vpc"
+enable_soc2_compliance         = false
+enable_cloud_nat               = true
+enable_private_services_access = true
+enable_sandbox_vpc             = false

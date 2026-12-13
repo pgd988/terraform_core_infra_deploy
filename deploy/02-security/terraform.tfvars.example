@@ -1,0 +1,16 @@
+project_id                  = "your-gcp-project-id"
+region                      = "europe-west1"
+enable_soc2_compliance      = false
+enable_vpc_service_controls = false
+
+# Example secret containers (values are always populated out-of-band in GCP Console / CLI)
+secrets = [
+  "EXAMPLE_APP_DB_PASSWORD",
+  "EXAMPLE_EXTERNAL_API_KEY"
+]
+
+secrets_map = {
+  EXAMPLE_ROTATING_TOKEN = {
+    version_destroy_ttl = "86400s"
+  }
+}

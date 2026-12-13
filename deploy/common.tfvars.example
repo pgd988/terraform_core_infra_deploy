@@ -1,0 +1,46 @@
+# ==============================================================================
+# Shared Platform Configuration Template
+# Copy this file to deploy/common.tfvars (gitignored) and fill in your values.
+# Run `./deploy/init.sh --bootstrap-examples` to generate module terraform.tfvars
+# files from their *.tfvars.example templates and sync shared variables.
+# ==============================================================================
+
+# Core GCP Project Settings
+project_id   = "your-gcp-project-id"
+region       = "europe-west1"
+zone         = "europe-west1-b"
+state_bucket = "your-unique-terraform-state-bucket"
+main_domain  = "example.com"
+
+# Optional Security / Billing Settings
+enable_soc2_compliance = false
+
+# ==============================================================================
+# Layer Feature Toggles (used by deploy/runner.sh and synced to layers)
+# Enable only the layers you want to deploy.
+#
+# Note: Sub-feature toggles inside a layer live in that layer's own
+# terraform.tfvars (copied from terraform.tfvars.example), e.g.:
+#   - deploy/09-gke/terraform.tfvars: enable_helm (default-ingress-nginx & RBAC),
+#     enable_argocd, enable_kyverno, enable_otel_collector
+#   - deploy/08-vms/terraform.tfvars: enable_app_vm, enable_db_vm, enable_rmq_vm, ...
+#   - deploy/11-firebase/terraform.tfvars: enable_test_lab, enable_firestore_rules, ...
+# ==============================================================================
+enable_project_services  = true
+enable_network           = true
+enable_security          = true
+enable_artifact_registry = true
+enable_logging           = true
+enable_iam               = true
+enable_cloud_sql         = false
+enable_redis             = false
+enable_vms               = false
+enable_gke               = false
+enable_lb                = false
+enable_firebase          = false
+enable_storage           = false
+enable_budget            = false
+enable_monitoring        = false
+
+# Shared Observability Defaults
+trace_latency_threshold_ms = 100

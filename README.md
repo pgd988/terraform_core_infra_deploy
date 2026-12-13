@@ -1,168 +1,160 @@
-# GCP Core Infrastructure Deployment
+# GCP Core Infrastructure Deployment (Multi-State Terraform Template)
 
-This repository contains a modular and highly configurable Terraform project to deploy core infrastructure on Google Cloud Platform (GCP). It is designed to provision a mix of Virtual Machines, a Google Kubernetes Engine (GKE) cluster, Load Balancing, and required networking/security components.
+A modular, multi-state, feature-flag-driven Terraform template for deploying production-ready Google Cloud Platform (GCP) infrastructure with **keyless GitHub Actions CI/CD** (OIDC Workload Identity Federation) and strict **data-leak prevention** guardrails.
 
-## Features
+> **Template Notice:** This repository contains **zero real project data, credentials, domains, or IDs**. All committed variable files are `*.tfvars.example` templates using RFC 2606 (`example.com`) and generic placeholders.
 
-This project is feature-flag driven, allowing you to selectively deploy only the components you need via `terraform.tfvars`.
+---
 
-### Compute (VMs)
-You can provision standalone VMs for various roles using the `enable_*_vm` variables. Each VM has customizable machine types and boot disk sizes:
-- **App VM** (`enable_app_vm`) - Application workloads (Static External IP).
-- **Database VM** (`enable_db_vm`) - Database hosting (Static Internal IP).
-- **RabbitMQ VM** (`enable_rmq_vm`) - Message broker (Static Internal IP). Its admin UI is automatically placed into an Unmanaged Instance Group (`rabbitmq-production`) and exposed via the Global HTTPS Load Balancer.
-- **Redis VM** (`enable_redis_vm`) - In-memory cache (Ephemeral Internal IP).
-- **Monitoring VM** (`enable_monitoring_vm`) - Observability stack (Static External IP).
-- **GitLab VM** (`enable_gitlab_vm`) - Code hosting and CI/CD (Static External IP). Deployed from the [GCP Marketplace GitLab CE image](https://console.cloud.google.com/marketplace/product/cloud-infrastructure-services/gitlab-ce-ubuntu-22-04) (Ubuntu 22.04, SSD boot disk). Recommended machine type: `e2-standard-4` (4 vCPU, 16 GB RAM).
-- **GitLab Runner VM** (`enable_gitlab_runner_vm`) - CI/CD job execution (Static Internal IP).
+## How `./modules` and `./deploy` Relate
 
-### Kubernetes (GKE)
-- **GKE Cluster** (`enable_gke`): Provisions a regional GKE cluster with configurable default and application node pools (machine types, disk sizes, autoscaling limits). The cluster runs on **Dataplane V2** (Cilium-based CNI) with **Hubble observability** enabled for advanced network telemetry. A placeholder `network_policies.tf` file is included in the GKE module to define future Dataplane V2 network policies. Also provisions a Google Artifact Registry (`gke-docker-repo`) for Docker workloads.
-- **Workload Identity** (`enable_workload_identity`): Toggles Workload Identity on the GKE cluster and node pools, allowing Kubernetes service accounts to securely authenticate to Google Cloud APIs.
-- **Internal Resources** (`enable_gke_internals`): Deploys internal Kubernetes resources such as namespaces (`app_namespace`).
-- **Helm Deployments** (`enable_helm`): Conditionally deploys Helm charts to the cluster. Currently configured to deploy an `ingress-nginx-default` chart (with a dynamic config-reloader sidecar).
-- **Kyverno Policy Engine** (`enable_kyverno`): Installs Kyverno and default cluster policies (requiring resource limits, disallowing root, disallowing the `latest` image tag, and other Pod Security Standards (PSS) policies). It operates in `kyverno_mode` (defaults to audit) and can be toggled via the environment variable `TF_VAR_enable_kyverno=true`. To view policy reports and violations, run:
-  ```bash
-  kubectl get policyreports -A
-  kubectl get clusterpolicyreports
-  ```
-- **ArgoCD & Argo Rollouts** (`enable_argocd`): Deploys ArgoCD (from local chart) and Argo Rollouts (from remote chart) into their respective namespaces. Configures a standalone NEG for the ArgoCD server.
-- **ArgoCD Git Credentials & Bootstrap** (`argocd_ssh_key_ready` & `argocd_git_repo_url`): Employs a secure two-step process using GCP Secret Manager to inject SSH repository credentials into ArgoCD. Once the keys are ready, it dynamically templates and deploys a Helm post-install hook to initialize the root "App of Apps" bootstrap Application.
-- **Cluster Infra Management** (`cluster-infra-mgmt` Helm chart): Deploys cluster-internal resources including network policies, RBAC roles, and bindings.
-- **Google Groups RBAC**: The cluster is configured with `authenticator_groups_config` to support IAM-connected RBAC via Google Groups. Groups must be nested under the `gke-security-groups@<main_domain>` parent group. Currently configured groups:
-  - `developers@<main_domain>` — read-only access to the app namespace (no secrets)
-  - `devops@<main_domain>` — cluster-wide access to all namespaces (no secrets)
+This repository separates **reusable infrastructure definitions** (`./modules`) from **runnable, stateful environment layers** (`./deploy` and `./bootstrap`):
 
-### Load Balancing & Networking
-- **Classic HTTPS Load Balancer** (`enable_lb`): Deploys a global load balancer with a static IP and self-signed SSL certificates.
-- **Network Endpoint Groups (NEG)**: All unmatched requests are routed to the NGINX Ingress controller via a dedicated NEG backend.
-- **Path/Host-based Routing**: Centralized manage-by-URL map routing rules and backend assignments. Includes dynamic host-based routing for ArgoCD (`acd.example.com`) and the RabbitMQ Admin UI (configurable via `rmq_admin_domain`).
-- **VPC, Subnets & Cloud NAT**: Custom VPC and subnet configuration. Optional Cloud NAT (`enable_cloud_nat`) allows internal-only VMs to securely access the internet using a static external IP. Cloud NAT is automatically enabled when SOC2 compliance is active.
-- **Firewalls**: Configured for health checks, specific internal communication (e.g., allowing `10.0.0.0/8` to access database ports), and secure SSH access strictly via GCP Identity-Aware Proxy (IAP) (`35.235.240.0/20`).
+```text
+  ./bootstrap/                         Day-0 root (run once locally, then migrate state to GCS)
+      └── calls ../modules/github_identity
+      └── creates GCS state bucket + GitHub Actions WIF + CI Service Accounts
 
-### IAM & Security
-- **Service Accounts**: Provisions specific service accounts, such as `gcr-access-gitlab`, with least-privilege IAM roles (Artifact Registry Admin, Storage Object Admin, etc.) for CI/CD integrations.
-- **GCP Secret Manager Integration**: Securely manages the ArgoCD SSH Git credentials (`argocd-git-ssh-key`), preventing private keys from being exposed in plaintext Terraform state.
-- **IAP SSH Access**: SSH access is restricted to the GCP IAP service. Ensure your users have the `roles/iap.tunnelResourceAccessor` and OS login permissions to connect to the VMs via the Google Cloud Console.
+  ./deploy/common.tfvars               Shared settings (project_id, region, state_bucket, layer toggles)
+      │
+      ▼  synced by ./deploy/init.sh & ./deploy/runner.sh
+  ./deploy/<NN-layer>/                 Runnable Terraform roots (each has its OWN GCS state file)
+      ├── backend.tf                   Remote GCS state: terraform/state/deploy/<layer>
+      ├── providers.tf                 GCP / Kubernetes / Helm / TLS providers
+      ├── terraform.tfvars             Layer-specific config (copied from terraform.tfvars.example)
+      ├── main.tf  ──────────────────► calls ../../modules/<module>  (+ reads upstream remote state)
+      └── outputs.tf                   Exports IDs consumed by downstream ./deploy/ layers
 
-### Standardized Resource Labeling
-- **Global Locals (`locals.tf`)**: Implements a consistent tagging strategy across all supported GCP resources. Base labels (like `managed-by`, `environment`, and `project`) flow from a central `locals.tf` file down into all modules (VMs, GKE clusters, Secret Manager, Artifact Registry).
-- **Dynamic Role Tags**: VM modules merge the baseline labels with specific role-based tags (e.g., `role = "db"`) to facilitate exact billing allocation and metadata tracking.
-
-### Dynamic SOC2 Compliance
-- **GCP Hardening Toolkit Integration**: The `enable_soc2_compliance` variable seamlessly integrates the official Google Cloud [SOC2 Compliance Blueprint](https://github.com/GoogleCloudPlatform/gcp-hardening-toolkit/tree/main/blueprints/gcp-compliance-soc2).
-- **Automated Infrastructure Adaptation**: Toggling this flag automatically reconfigures the underlying infrastructure to strictly adhere to SOC2 Organization Policies:
-  - **Confidential Computing**: Overrides VM and GKE node pool machine types to `n2d-standard-2` and enables `confidential_instance_config`/`confidential_nodes`.
-  - **Customer-Managed Encryption Keys (CMEK)**: Dynamically provisions KMS Keyrings and CryptoKeys, grants IAM decryption roles, and encrypts VM boot disks, GKE application-layer secrets, and Artifact Registry.
-  - **VPC Flow Logs & OS Login**: Automatically enables subnetwork flow logs (50% sample rate) and OS Login across all compute instances.
-  - **External IP Restriction**: Safely skips the deployment of VMs requiring external IPs (App, Monitoring, GitLab) to comply with the `compute.vmExternalIpAccess` block policy.
-
-### Cloud Logging & Cost Control
-- **Default Log Bucket Configuration** (`log_bucket_location` & `log_bucket_retention_days`): Adopts and configures the default GCP logging bucket (`_Default`), allowing precise control over data storage duration (retention days) and physical storage location.
-- **Log Exclusions** (`log_exclusions`): Out-of-the-box support for custom log exclusions to filter out high-volume, low-value logs before ingestion, minimizing GCP Cloud Logging costs. Pre-configured exclusions include:
-  - **GKE Verbose Logs**: Filters out `INFO` and `DEBUG` level container logs.
-  - **Load Balancer Health Checks**: Excludes successful (`200 OK`) HTTP health check entries.
-  - **Compute Engine Verbose Logs**: Excludes VM system and agent logs below `WARNING` severity.
-
-#### Adding Custom Log Exclusions
-To add new exclusions or customize existing ones, define the `log_exclusions` map in your `terraform.tfvars` file.
-
-> [!NOTE]
-> Since the default system exclusions are defined in `logging.tf`, any custom exclusions defined in your `terraform.tfvars` map are automatically **merged** with the defaults. You do not need to repeat the defaults in your own configuration.
-
-```hcl
-log_exclusions = {
-  "exclude-app-polling-endpoint" = {
-    description = "Exclude highly frequent custom app polling/healthz endpoints"
-    filter      = "resource.type=\"k8s_container\" AND resource.labels.namespace_name=\"app-namespace\" AND textPayload =~ \"GET /healthz\""
-    disabled    = false
-  }
-}
+  ./modules/<module>/                  Stateless reusable library (NEVER run `terraform apply` here)
+      ├── main.tf / variables.tf       Defines HOW a GCP or Kubernetes component is provisioned
+      ├── outputs.tf / versions.tf     Module contract & provider constraints
+      └── tests/*.tftest.hcl           Offline unit tests using mock providers
 ```
 
-### Google Groups for RBAC — Setup Requirements
+**Key Rules of Thumb:**
+1. **Run Terraform only inside `./bootstrap/` or `./deploy/<NN-layer>/`** (never directly inside `./modules/`).
+2. **`./modules/` defines capabilities; `./deploy/` decides what gets deployed and how layers connect.** For example, `modules/gke/` contains the reusable GKE cluster, internals, Helm (`default-ingress-nginx`, `argocd`, `argo-rollouts`, `cluster-infra-mgmt`, `otel-collector`), and `kyverno` modules, while `deploy/09-gke/` instantiates them together, passes your VPC/IAM/KMS remote-state outputs, and controls each add-on via feature flags in `deploy/09-gke/terraform.tfvars`.
+3. **Cross-layer wiring happens in `./deploy/` via `terraform_remote_state`** — downstream layers (like `09-gke` or `10-load-balancer`) read outputs from upstream states (`01-network`, `02-security`, `05-iam`, `08-vms`) without coupling everything into one monolithic state file.
 
-The GKE cluster uses Google Groups to map RBAC policies to your organization's identity. For this to work:
+For deeper guides inside each directory, see [deploy/README.md](./deploy/README.md) and [modules/README.md](./modules/README.md).
 
-1. **Create a parent group** called `gke-security-groups@<your-domain>` in [Google Groups](https://groups.google.com) or Google Admin Console.
-2. **Nest your RBAC groups** (`developers@<your-domain>`, `devops@<your-domain>`) as **members** of the parent group.
-3. **Set `main_domain`** in `terraform.tfvars` to your organization's domain.
+---
 
-> **Important:** Only groups nested under `gke-security-groups@<domain>` are recognized by GKE. Adding users directly to the parent group does not grant any cluster access.
+## Complete Layer-to-Module Mapping
 
-## Prerequisites
+Layers `00` through `14` are numbered in exact topological dependency order:
 
-- Terraform v1.0+
-- Google Cloud SDK (`gcloud`) authenticated with adequate permissions.
-- Helm v3 (if deploying Helm charts)
+| Deploy Layer (`./deploy/`) | Remote State Prefix | Modules Called (`./modules/`) | Consumes Remote State From | Key Features & Toggles |
+| :--- | :--- | :--- | :--- | :--- |
+| **[bootstrap/](./bootstrap/)** | `terraform/state/bootstrap` | `modules/github_identity` | *(Day-0)* | Hardened GCS state bucket, GitHub Actions OIDC WIF, `terraform-admin`, `github-actions-tf`, `github-ar-builder`, optional `github-firebase-deploy` |
+| **[00-project-services](./deploy/00-project-services/)** | `.../deploy/project-services` | `modules/project_services` | — | Centralized GCP API enablement (`disable_on_destroy = false`) |
+| **[01-network](./deploy/01-network/)** | `.../deploy/network` | `modules/vpc`, `modules/firewall` | — | Multi-subnet VPC, Cloud NAT, flow logs, Private Services Access, IAP-only SSH & LB health-check firewalls, optional `sandbox_vpc` |
+| **[02-security](./deploy/02-security/)** | `.../deploy/security` | `modules/soc2_compliance`, `modules/kms`, `modules/secret_manager`, `modules/vpc_service_controls` | — | Cloud Audit Logging, 90-day rotating CMEK keys, empty Secret Manager containers, optional VPC-SC perimeter |
+| **[03-artifact-registry](./deploy/03-artifact-registry/)** | `.../deploy/artifact-registry` | `modules/artifact_registry` | `02-security` *(if SOC2)* | Docker registry, vulnerability scanning, immutable tags, version cleanup policy |
+| **[04-logging](./deploy/04-logging/)** | `.../deploy/logging` | `modules/logging` | — | Managed `_Default` log bucket retention + cost-saving exclusions |
+| **[05-iam](./deploy/05-iam/)** | `.../deploy/iam` | `modules/iam` | — | Least-privilege Service Accounts (`gke-node-sa`, app SAs), GKE Workload Identity bindings, custom role template |
+| **[06-cloud-sql](./deploy/06-cloud-sql/)** | `.../deploy/cloud-sql` | `modules/cloud_sql_postgresql` | `01-network`, `02-security` | Private-IP PostgreSQL, HA, read replica, PITR, CMEK, passwordless IAM group & SA auth (`enable_postgres`) |
+| **[07-redis](./deploy/07-redis/)** | `.../deploy/redis` | `modules/cloud_redis` | `01-network` | Managed Memorystore Redis with TLS (`SERVER_AUTHENTICATION`) & AUTH (`enable_redis`) |
+| **[08-vms](./deploy/08-vms/)** | `.../deploy/vms` | `modules/compute_vm` | `01-network`, `02-security` | App, DB, RabbitMQ (+ unmanaged IG), Redis, Monitoring VMs, IAP SSH, OS Login, daily disk snapshot schedules |
+| **[09-gke](./deploy/09-gke/)** | `.../deploy/gke` | `modules/gke/cluster`, `modules/gke/internals`, `modules/gke/helm` *(+ `otel-collector`)*, `modules/gke/kyverno` | `01-network`, `02-security`, `05-iam` | GKE Dataplane V2, Secret Manager CSI, DNS CP, Cost Allocation, **Default NGINX Ingress**, **ArgoCD + Rollouts**, **Cluster RBAC/NetPol**, **OpenTelemetry Collector**, **Kyverno** |
+| **[10-load-balancer](./deploy/10-load-balancer/)** | `.../deploy/load-balancer` | `modules/load_balancer` | `08-vms` *(if RMQ)* | Global Classic HTTPS LB, multi-zone GKE NEG backends (NGINX, ArgoCD), RabbitMQ UI routing (`enable_lb`) |
+| **[11-firebase](./deploy/11-firebase/)** | `.../deploy/firebase` | `modules/firebase` | — | Generic Firebase project, template Android/Apple apps, App Check, Test Lab bucket, default-deny `firestore.rules` |
+| **[12-storage](./deploy/12-storage/)** | `.../deploy/storage` | `modules/cloud_storage` | `02-security` *(if SOC2)* | Hardened GCS buckets (UBLA, enforced PAP, versioning, 7-day soft delete, lifecycle, additive IAM) |
+| **[13-budget](./deploy/13-budget/)** | `.../deploy/budget` | `modules/budget` | — | Project-wide & service-scoped billing budgets with forecasted spend alerts |
+| **[14-monitoring](./deploy/14-monitoring/)** | `.../deploy/monitoring` | `modules/monitoring` | — | Email/Slack notification channels + alert, SLO, metric, and dashboard templates |
 
-## Usage
+*(An additional standalone org-level module, [modules/org_policies](./modules/org_policies/), is included for organizations managing Org Policies and Access Context Manager policies in a separate org-scoped state.)*
 
-1. **Initialize Terraform:**
-   ```bash
-   terraform init
-   ```
+---
 
-2. **Configure Variables:**
-   Update your `terraform.tfvars` file to enable the specific components and sizes you need. 
-   ```hcl
-   project_id = "your-gcp-project-id"
-   region     = "us-central1"
-   
-   enable_gke               = true
-   enable_workload_identity = true
-   enable_helm              = true
-   enable_lb                = true
-   enable_argocd            = true
-   
-   # Two-step ArgoCD Git setup
-   argocd_git_repo_url  = "git@github.com:your-org/your-repo.git"
-   argocd_ssh_key_ready = false # Set to true ONLY after manually adding the key to Secret Manager
-   enable_app_vm = false
-   
-   # Cloud Logging & Cost Control Configuration
-   log_bucket_location       = "global"
-   log_bucket_retention_days = 30
-   
-   # ... other configurations
-   ```
+## Inside `deploy/09-gke/` (GKE Add-Ons & Local Helm Charts)
 
-3. **Review the Plan:**
-   ```bash
-   terraform plan
-   ```
+All Kubernetes platform add-ons are controlled through feature flags in [deploy/09-gke/terraform.tfvars.example](./deploy/09-gke/terraform.tfvars.example) and backed by submodules under [modules/gke/](./modules/gke/):
 
-4. **Apply the Infrastructure:**
-   ```bash
-   terraform apply
-   ```
+| Feature | Toggle in `deploy/09-gke/terraform.tfvars` | Module & Chart Path |
+| :--- | :--- | :--- |
+| **GKE Cluster & Node Pools** | `enable_gke = true` | `modules/gke/cluster/` |
+| **Namespaces, Multi-Zone NEGs & GSM Secrets** | `enable_gke_internals = true` | `modules/gke/internals/` |
+| **Default NGINX Ingress** | `enable_helm = true` | `modules/gke/helm/` → `modules/gke/helm/helm/default-ingress-nginx/` |
+| **Cluster RBAC & Network Policies** | `enable_helm = true` | `modules/gke/helm/` → `modules/gke/helm/helm/cluster-infra-mgmt/` |
+| **ArgoCD & Argo Rollouts** *(+ Dex SSO & CI account)* | `enable_helm = true`, `enable_argocd = true` | `modules/gke/helm/` → `modules/gke/helm/helm/argocd/` |
+| **OpenTelemetry Collector** *(Cloud Trace tail sampling)* | `enable_helm = true`, `enable_otel_collector = true` | `modules/gke/helm/otel-collector/` |
+| **Kyverno Policy Engine & PSS Policies** | `enable_kyverno = true` (`kyverno_mode = "audit"`) | `modules/gke/kyverno/` → `modules/gke/helm/helm/kyverno-policies/` |
 
-## Repository Structure
+---
 
-The project follows a clean, modular architecture:
+## Step-by-Step Usage
 
-- **Root Configuration:**
-  - `variables.tf` / `terraform.tfvars`: Input variables and environment overrides.
-  - `locals.tf`: Centralized local variables, such as global resource labels.
-  - `network.tf`: Instantiates the `vpc` and `firewall` modules.
-  - `load_balancer.tf`: Instantiates the `load_balancer` module.
-  - `vms.tf`: Standalone compute instance definitions (calling `compute_vm` module).
-  - `gke.tf` / `gke_internals.tf` / `gke_helm.tf` / `kyverno.tf`: Kubernetes root configurations calling their respective modules.
-  - `service_accounts.tf` / `providers.tf`: IAM, Providers, and Artifact Registry.
-  - `compliance.tf`: Instantiates the Google Cloud SOC2 hardening blueprint.
-  - `logging.tf`: Adopts the default GCP logging bucket and sets custom cost-saving exclusions.
-  - `kms.tf`: Provisions Customer-Managed Encryption Keys (CMEK) when SOC2 is enabled.
-  - `outputs.tf`: Important output variables.
-  
-- **Modules (`modules/`):**
-  - `vpc`: Encapsulates network and subnet creation (including GKE secondary ranges).
-  - `firewall`: Manages health check, DB, and SSH/IAP ingress rules.
-  - `load_balancer`: Global HTTPS Load Balancer, SSL certificates, routing (URL Maps), and backend NEG definitions.
-  - `gke_cluster`: Regional GKE cluster and node pool definitions.
-  - `gke_internals`: Cluster internal resources (Namespaces, Services, Secrets).
-  - `gke_helm`: Helm chart deployments (Nginx Ingress, ArgoCD, etc.).
-  - `kyverno`: Deploys the Kyverno policy engine and custom baseline policies.
-  - `compute_vm`: Standardized Compute Engine instance definition.
+### Prerequisites
+- Terraform `>= 1.7.0` (required for `terraform test` mock providers; `1.11.4` used in GitHub Actions)
+- Google Cloud SDK (`gcloud`) authenticated with permissions to bootstrap the project
+- Python 3 (used by `deploy/init.sh` to synchronize shared variables)
 
-- **Helm Charts (`helm/`):**
-  - Directory containing local Helm charts (e.g., `default-ingress-nginx`, `argocd`, `cluster-infra-mgmt`).
+### Step 0: Day-0 Bootstrap (Remote State + GitHub WIF)
+
+```bash
+cd bootstrap
+cp terraform.tfvars.example terraform.tfvars
+# Edit terraform.tfvars with your project_id, bucket_name, github_owner, and github_infra_repo
+terraform init
+terraform apply
+```
+
+Configure the resulting outputs as **GitHub Repository / Environment Variables**:
+- `GCP_WIF_PROVIDER`
+- `GITHUB_ACTIONS_WIF_SA`
+- `TERRAFORM_ADMIN_SA`
+- `TF_STATE_BUCKET`
+
+Uncomment `backend "gcs"` in [bootstrap/backend.tf](./bootstrap/backend.tf) and migrate bootstrap state to GCS:
+
+```bash
+terraform init -migrate-state -backend-config="bucket=YOUR_STATE_BUCKET_NAME"
+```
+
+### Step 1: Configure Shared Settings & Initialize `./deploy/`
+
+```bash
+cd deploy
+cp common.tfvars.example common.tfvars
+# Edit common.tfvars with your project_id, region, zone, state_bucket, main_domain,
+# and set enable_<layer> = true for the layers you want to deploy.
+
+# Copy every layer's terraform.tfvars.example -> terraform.tfvars (gitignored),
+# sync shared values from common.tfvars, and run `terraform init` on all layers:
+./init.sh --bootstrap-examples
+```
+
+### Step 2: Customize Layer Configs & Deploy
+
+**Option A — Run all enabled layers in topological order:**
+```bash
+cd deploy
+# Edit any layer-specific terraform.tfvars (for example, enable_argocd / enable_kyverno /
+# enable_otel_collector inside deploy/09-gke/terraform.tfvars)
+./runner.sh plan
+./runner.sh apply
+```
+
+**Option B — Work on a single layer independently:**
+```bash
+cd deploy/09-gke
+../init.sh --sync-only   # Refresh shared vars from deploy/common.tfvars
+../init.sh               # Initialize this layer's GCS backend only
+terraform plan
+terraform apply
+```
+
+---
+
+## Local Verification & Data-Leak Checks
+
+Run formatting, leak checks, and offline unit tests (zero GCP credentials required):
+
+```bash
+terraform fmt -check -recursive bootstrap deploy modules
+bash ./scripts/check_leaks.sh
+sh ./scripts/run_tests.sh
+```
+
+See [docs/CONCEPTS.md](./docs/CONCEPTS.md), [deploy/README.md](./deploy/README.md), and [modules/README.md](./modules/README.md) for detailed reference documentation.

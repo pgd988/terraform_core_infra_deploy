@@ -1,0 +1,9 @@
+project_id = "your-gcp-project-id"
+region     = "europe-west1"
+
+alert_emails = [
+  # "alerts@example.com"
+]
+
+slack_channel_display_name = ""
+slack_channel_id           = ""

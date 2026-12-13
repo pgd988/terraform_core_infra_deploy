@@ -1,0 +1,14 @@
+project_id                       = "your-gcp-project-id"
+region                           = "europe-west1"
+create_default_android_app       = true
+default_android_app_package_name = "com.example.app"
+default_android_app_display_name = "Example Android App"
+create_default_apple_app         = true
+default_apple_app_bundle_id      = "com.example.app"
+default_apple_app_display_name   = "Example Apple App"
+enable_test_lab                  = false
+enable_app_check                 = true
+enable_app_check_play_integrity  = false
+enable_app_check_app_attest      = false
+enable_firestore_rules           = false
+firestore_database_name          = "(default)"

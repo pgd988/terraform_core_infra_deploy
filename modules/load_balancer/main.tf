@@ -1,5 +1,5 @@
 # ==========================================
-# SSL Certificate Generation (Self-Signed)
+# SSL Certificate Generation (Self-Signed Template)
 # ==========================================
 
 resource "tls_private_key" "lb_key" {
@@ -13,8 +13,8 @@ resource "tls_self_signed_cert" "lb_cert" {
   private_key_pem = tls_private_key.lb_key[0].private_key_pem
 
   subject {
-    common_name         = "example.com"
-    organization        = "Demo App"
+    common_name         = var.main_domain
+    organization        = "Example Organization"
     organizational_unit = var.lb_cert_trigger
   }
 
@@ -29,8 +29,9 @@ resource "tls_self_signed_cert" "lb_cert" {
 
 resource "google_compute_ssl_certificate" "default" {
   count       = var.create_lb ? 1 : 0
+  project     = var.project_id
   name        = "self-signed-lb-cert"
-  description = "Self-signed certificate for the Classic HTTPS LB"
+  description = "Self-signed certificate for the Classic HTTPS Load Balancer"
   private_key = tls_private_key.lb_key[0].private_key_pem
   certificate = tls_self_signed_cert.lb_cert[0].cert_pem
 }
@@ -39,36 +40,36 @@ resource "google_compute_ssl_certificate" "default" {
 # Load Balancer Components
 # ==========================================
 
-# Explicit Static Global External IP
 resource "google_compute_global_address" "lb_ip" {
   count       = var.create_lb ? 1 : 0
+  project     = var.project_id
   name        = "classic-https-lb-ip"
-  description = "Static Global IP for the Classic HTTPS Load Balancer"
+  description = "Static Global External IP for the Classic HTTPS Load Balancer"
 }
 
-# Standard TCP Health Check for Backend Service over the NEG
 resource "google_compute_health_check" "tcp_health_check" {
   count              = var.create_lb ? 1 : 0
+  project            = var.project_id
   name               = "gke-app-tcp-health-check"
   check_interval_sec = 5
   timeout_sec        = 5
 
   tcp_health_check {
-    port = var.lb_health_check_port
+    port_specification = "USE_SERVING_PORT"
   }
 }
 
-# Target HTTPS Proxy combining URL Map and the SSL Cert
 resource "google_compute_target_https_proxy" "https_proxy" {
   count            = var.create_lb ? 1 : 0
+  project          = var.project_id
   name             = "app-https-proxy"
   url_map          = google_compute_url_map.url_map[0].id
   ssl_certificates = [google_compute_ssl_certificate.default[0].id]
 }
 
-# Forwarding rule pointing port 443 strictly towards the HTTPS proxy mapped with the static External IP
 resource "google_compute_global_forwarding_rule" "https_forwarding_rule" {
   count                 = var.create_lb ? 1 : 0
+  project               = var.project_id
   name                  = "app-https-forwarding-rule"
   target                = google_compute_target_https_proxy.https_proxy[0].id
   port_range            = "443"
@@ -77,62 +78,54 @@ resource "google_compute_global_forwarding_rule" "https_forwarding_rule" {
 }
 
 # ==========================================
-# Load Balancer Path & Routing Configuration
+# Multi-Zone NEG Backends & Declarative Routing
 # ==========================================
 
-# Retrieve the NEG created by the ingress-nginx-default Helm chart
-data "google_compute_network_endpoint_group" "ingress_nginx_neg" {
-  count = var.create_lb && var.enable_helm ? 1 : 0
-  name  = "ingress-nginx-neg"
-  zone  = var.zone
+locals {
+  gke_zones = length(var.neg_zones) > 0 ? var.neg_zones : [var.zone]
 }
 
-# Backend Service for the default NGINX Ingress controller
 resource "google_compute_backend_service" "ingress_nginx_backend" {
   count                 = var.create_lb && var.enable_helm ? 1 : 0
+  project               = var.project_id
   name                  = "ingress-nginx-backend-service"
   protocol              = "HTTP"
   port_name             = "http"
   load_balancing_scheme = "EXTERNAL"
   health_checks         = [google_compute_health_check.tcp_health_check[0].id]
 
-  backend {
-    group                 = data.google_compute_network_endpoint_group.ingress_nginx_neg[0].id
-    balancing_mode        = "RATE"
-    max_rate_per_endpoint = 100
+  dynamic "backend" {
+    for_each = local.gke_zones
+    content {
+      group                 = "projects/${var.project_id}/zones/${backend.value}/networkEndpointGroups/ingress-nginx-neg-v2"
+      balancing_mode        = "RATE"
+      max_rate_per_endpoint = 100
+    }
   }
 }
 
-# --- ArgoCD Backend ---
-
-# Retrieve the NEG created by the argocd-server service
-data "google_compute_network_endpoint_group" "argocd_neg" {
-  count = var.create_lb && var.enable_argocd ? 1 : 0
-  name  = "argocd-server-neg"
-  zone  = var.zone
-}
-
-# Backend Service for ArgoCD
 resource "google_compute_backend_service" "argocd_backend" {
   count                 = var.create_lb && var.enable_argocd ? 1 : 0
+  project               = var.project_id
   name                  = "argocd-backend-service"
   protocol              = "HTTP"
   port_name             = "http"
   load_balancing_scheme = "EXTERNAL"
   health_checks         = [google_compute_health_check.tcp_health_check[0].id]
 
-  backend {
-    group                 = data.google_compute_network_endpoint_group.argocd_neg[0].id
-    balancing_mode        = "RATE"
-    max_rate_per_endpoint = 100
+  dynamic "backend" {
+    for_each = local.gke_zones
+    content {
+      group                 = "projects/${var.project_id}/zones/${backend.value}/networkEndpointGroups/argocd-server-neg"
+      balancing_mode        = "RATE"
+      max_rate_per_endpoint = 100
+    }
   }
 }
 
-# --- RabbitMQ Admin Backend ---
-
-# HTTP Health Check for RabbitMQ Admin UI
 resource "google_compute_health_check" "rabbitmq_health_check" {
   count              = var.create_lb && var.enable_rmq_vm ? 1 : 0
+  project            = var.project_id
   name               = "rabbitmq-admin-health-check"
   check_interval_sec = 5
   timeout_sec        = 5
@@ -142,9 +135,9 @@ resource "google_compute_health_check" "rabbitmq_health_check" {
   }
 }
 
-# Backend Service for RabbitMQ Admin UI
 resource "google_compute_backend_service" "rabbitmq_backend" {
   count                 = var.create_lb && var.enable_rmq_vm ? 1 : 0
+  project               = var.project_id
   name                  = "rabbitmq-backend-service"
   protocol              = "HTTP"
   port_name             = "http"
@@ -157,16 +150,16 @@ resource "google_compute_backend_service" "rabbitmq_backend" {
   }
 }
 
-# URL Map — routes all unmatched requests to the ingress-nginx backend and specific hosts to others
 resource "google_compute_url_map" "url_map" {
   count           = var.create_lb && var.enable_helm ? 1 : 0
-  name            = "app-url-map"
+  project         = var.project_id
+  name            = var.lb_name
   default_service = google_compute_backend_service.ingress_nginx_backend[0].id
 
   dynamic "host_rule" {
     for_each = var.enable_argocd ? [1] : []
     content {
-      hosts        = ["acd.example.com"]
+      hosts        = [var.argocd_domain]
       path_matcher = "argocd"
     }
   }
@@ -193,5 +186,9 @@ resource "google_compute_url_map" "url_map" {
       name            = "rabbitmq"
       default_service = google_compute_backend_service.rabbitmq_backend[0].id
     }
+  }
+
+  lifecycle {
+    create_before_destroy = true
   }
 }

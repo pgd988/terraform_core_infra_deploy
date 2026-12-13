@@ -1,0 +1,13 @@
+project_id                = "your-gcp-project-id"
+region                    = "europe-west1"
+log_bucket_location       = "global"
+log_bucket_retention_days = 30
+
+# Optional custom log exclusions (merged with default system exclusions)
+log_exclusions = {
+  # "exclude-app-healthz" = {
+  #   description = "Exclude high-frequency application health checks"
+  #   filter      = "resource.type=\"k8s_container\" AND textPayload =~ \"GET /healthz\""
+  #   disabled    = false
+  # }
+}

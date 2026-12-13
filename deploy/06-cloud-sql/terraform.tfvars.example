@@ -1,0 +1,17 @@
+project_id             = "your-gcp-project-id"
+region                 = "europe-west1"
+zone                   = "europe-west1-b"
+state_bucket           = "your-unique-terraform-state-bucket"
+enable_postgres        = false
+enable_soc2_compliance = false
+instance_name          = "core-postgres"
+database_version       = "POSTGRES_16"
+tier                   = "db-custom-1-3840"
+enable_ha              = false
+enable_replica         = false
+enable_pitr            = false
+deletion_protection    = true
+
+# Optional IAM groups for passwordless Cloud SQL Studio & DB login
+# iam_group_ro = "db-readonly@example.com"
+# iam_group_rw = "db-readwrite@example.com"

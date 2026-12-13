@@ -1,0 +1,9 @@
+project_id                    = "your-gcp-project-id"
+region                        = "europe-west1"
+state_bucket                  = "your-unique-terraform-state-bucket"
+repository_id                 = "gke-docker-repo"
+enable_soc2_compliance        = false
+vulnerability_scanning_config = "INHERITED"
+immutable_tags                = true
+enable_cleanup_policy         = true
+cleanup_keep_count            = 3

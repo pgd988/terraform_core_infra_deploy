@@ -1,16 +1,20 @@
-# Local .terraform directory (contains providers and modules)
+# Local .terraform directories (contain downloaded providers and modules)
 **/.terraform/*
 
 # .tfstate files (contain sensitive infrastructure data)
 *.tfstate
 *.tfstate.*
+.state_backups_*/
 
 # Crash log files
 crash.log
+crash.*.log
 
-# Exclude all .tfvars files (often contain secrets)
+# Exclude all .tfvars files — commit only *.tfvars.example templates
 *.tfvars
 *.tfvars.json
+!*.tfvars.example
+!*.tfvars.json.example
 
 # Ignore override files (used for local modifications)
 override.tf
@@ -18,11 +22,41 @@ override.tf.json
 *_override.tf
 *_override.tf.json
 
-# Ignore CLI configuration files
+# Ignore plan output files and logs (may contain sensitive values)
+*tfplan*
+plan.txt
+*.plan.txt
+raw_plan.log
+
+# Ignore CLI configuration files and plugin caches
 .terraformrc
 terraform.rc
-
-# Ignore plan output files
-*.tfplan
-
+.terraform-plugin-cache/
+.terraform.d/
 *.lock.hcl
+
+# Ignore local credentials and key files
+*.pem
+*.key
+*.p12
+*.pfx
+*credentials*.json
+*service-account*.json
+.env
+.env.*
+!.env.example
+
+# OS & IDE files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Security scanner caches & local reports
+.trivycache/
+.cache/
+trivy-*.json
+trivy-*.html
+trivy-*.sarif
+*.sarif

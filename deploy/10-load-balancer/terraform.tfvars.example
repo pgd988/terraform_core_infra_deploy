@@ -1,0 +1,15 @@
+project_id       = "your-gcp-project-id"
+region           = "europe-west1"
+zone             = "europe-west1-b"
+neg_zones        = ["europe-west1-b", "europe-west1-c", "europe-west1-d"]
+state_bucket     = "your-unique-terraform-state-bucket"
+main_domain      = "example.com"
+lb_name          = "app-url-map"
+enable_lb        = false
+enable_helm      = true
+enable_argocd    = false
+argocd_domain    = "acd.example.com"
+lb_cert_trigger  = "1"
+enable_rmq_vm    = false
+rmq_admin_domain = "rmq.example.com"
+rmq_admin_port   = 15672

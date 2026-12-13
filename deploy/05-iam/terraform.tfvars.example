@@ -1,0 +1,27 @@
+project_id = "your-gcp-project-id"
+region     = "europe-west1"
+
+# Override or extend default service_accounts_with_roles as needed:
+# service_accounts_with_roles = {
+#   gke-node-sa = {
+#     display_name = "GKE Node Pool Least-Privilege SA"
+#     roles = [
+#       "roles/artifactregistry.reader",
+#       "roles/logging.logWriter",
+#       "roles/monitoring.metricWriter",
+#       "roles/monitoring.viewer",
+#       "roles/stackdriver.resourceMetadata.writer"
+#     ]
+#   }
+#   example-backend-sa = {
+#     display_name = "Example Microservice Backend SA"
+#     roles = [
+#       "roles/cloudsql.client",
+#       "roles/cloudsql.instanceUser",
+#       "roles/secretmanager.secretAccessor"
+#     ]
+#     workload_identity_users = [
+#       "serviceAccount:your-gcp-project-id.svc.id.goog[app-namespace/example-backend-ksa]"
+#     ]
+#   }
+# }

@@ -1,0 +1,66 @@
+# `./modules` — Reusable Terraform Module Library
+
+This directory contains **stateless, reusable Terraform building blocks** consumed by `./bootstrap/` and `./deploy/<NN-layer>/`.
+
+- **Do not run `terraform apply` inside `./modules/`.** Modules declare no `backend` or `provider` configuration blocks — providers and remote states are owned by the calling layer in `./deploy/` or `./bootstrap/`.
+- **Offline unit tests live alongside modules** in `modules/<name>/tests/*.tftest.hcl` and run with mocked providers via `./scripts/run_tests.sh` (no GCP credentials required).
+
+---
+
+## Module Catalog
+
+| Module Path | Consumed By | Purpose |
+| :--- | :--- | :--- |
+| [github_identity/](./github_identity/) | `bootstrap/` | GitHub Actions OIDC Workload Identity Pool & Provider with CEL `repository_owner` / `repository_owner_id` guards |
+| [project_services/](./project_services/) | `deploy/00-project-services/` | Centralized GCP API enablement (`disable_on_destroy = false`) |
+| [vpc/](./vpc/) | `deploy/01-network/` | Multi-subnet VPC, optional VPC Flow Logs, Cloud NAT, Private Services Access peering |
+| [firewall/](./firewall/) | `deploy/01-network/` | IAP-only SSH (`35.235.240.0/20`), all 4 GCP LB health-check ranges, internal/DB rules, custom rules |
+| [soc2_compliance/](./soc2_compliance/) | `deploy/02-security/` | Project & organization Cloud Audit Logging (`ADMIN_READ`, `DATA_READ`, `DATA_WRITE`) |
+| [kms/](./kms/) | `deploy/02-security/` | 90-day rotating CMEK keyring/key + IAM bindings for Compute, GKE, Artifact Registry, and Cloud SQL agents |
+| [secret_manager/](./secret_manager/) | `deploy/02-security/` | Empty Secret Manager containers, CMEK, `version_destroy_ttl`, `secretAccessor` bindings, regex ID validation |
+| [vpc_service_controls/](./vpc_service_controls/) | `deploy/02-security/` | Project-bound VPC-SC Service Perimeter, IP Access Levels, and IAM Ingress Policies |
+| [org_policies/](./org_policies/) | *(Standalone org root)* | Organization/folder/project boolean & list org policies + Access Context Manager Access Policy |
+| [artifact_registry/](./artifact_registry/) | `deploy/03-artifact-registry/` | Docker registry with vulnerability scanning, immutable tags, CMEK, and version cleanup policies |
+| [logging/](./logging/) | `deploy/04-logging/` | Hardened `_Default` Cloud Logging bucket retention + default & custom cost-saving exclusions |
+| [iam/](./iam/) | `deploy/05-iam/` | Declarative Service Accounts, additive project IAM roles, GKE Workload Identity bindings, custom role template |
+| [cloud_sql_postgresql/](./cloud_sql_postgresql/) | `deploy/06-cloud-sql/` | Private-IP PostgreSQL, HA, read replica, backups/PITR, CMEK, passwordless IAM group & SA database users |
+| [cloud_redis/](./cloud_redis/) | `deploy/07-redis/` | Managed Memorystore Redis with configurable tier, TLS (`SERVER_AUTHENTICATION`), and AUTH |
+| [compute_vm/](./compute_vm/) | `deploy/08-vms/` | Hardened GCE VMs (`deletion_protection`, OS Login, CMEK, Confidential Compute, dedicated SA, unmanaged IG, disk snapshots) |
+| [gke/cluster/](./gke/cluster/) | `deploy/09-gke/` | GKE cluster (Dataplane V2 + Hubble, Workload Identity, Secret Manager CSI + rotation, DNS CP, Cost Allocation, multi-zone pools) |
+| [gke/internals/](./gke/internals/) | `deploy/09-gke/` | `kubernetes_*_v1` namespaces/services, multi-zone standalone NEG annotations, ArgoCD GSM secret sync |
+| [gke/helm/](./gke/helm/) | `deploy/09-gke/` | Helm releases for **default-ingress-nginx**, **cluster-infra-mgmt** (RBAC/NetPol), **ArgoCD** (+ Dex OIDC & CI account), **Argo Rollouts**, and **OpenTelemetry Collector** (`gke/helm/otel-collector/`) |
+| [gke/kyverno/](./gke/kyverno/) | `deploy/09-gke/` | Kyverno policy engine + local Pod Security Standards & image-hygiene policies (`gke/helm/helm/kyverno-policies/`) |
+| [load_balancer/](./load_balancer/) | `deploy/10-load-balancer/` | Global Classic HTTPS Load Balancer, self-signed template TLS cert, `USE_SERVING_PORT` health check, multi-zone NEG & host routing |
+| [firebase/](./firebase/) | `deploy/11-firebase/` | Generic Firebase project, template Android/Apple apps, App Check, Test Lab bucket, default-deny `rules/firestore.rules` |
+| [cloud_storage/](./cloud_storage/) | `deploy/12-storage/` | Hardened GCS buckets (UBLA, enforced PAP, versioning, 7-day soft delete, CMEK, lifecycle, CORS, additive IAM) |
+| [budget/](./budget/) | `deploy/13-budget/` | Project-wide and service-scoped GCP billing budgets with forecasted spend alerts |
+| [monitoring/](./monitoring/) | `deploy/14-monitoring/` | Email/Slack notification channels + templates for alerts, SLOs, custom metrics, and dashboards |
+
+---
+
+## How to Extend or Reuse a Module in `./deploy/`
+
+To call a module inside any `./deploy/<NN-layer>/main.tf`, reference it by relative path (`../../modules/<module>`):
+
+```hcl
+module "custom_bucket" {
+  source = "../../modules/cloud_storage"
+
+  project_id = var.project_id
+  name       = "${var.project_id}-custom-archive"
+  location   = var.region
+  labels     = local.common_labels
+}
+```
+
+## Running Module Unit Tests
+
+```bash
+# Run all module & bootstrap tests offline (requires Terraform >= 1.7.0)
+sh ./scripts/run_tests.sh
+
+# Or test a single module directly
+cd modules/gke/cluster
+terraform init -backend=false
+terraform test
+```

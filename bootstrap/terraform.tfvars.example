@@ -1,0 +1,16 @@
+# Copy this file to terraform.tfvars (gitignored) and replace placeholders with your values.
+
+project_id        = "your-gcp-project-id"
+region            = "europe-west1"
+bucket_name       = "your-unique-terraform-state-bucket"
+github_owner      = "your-github-org"
+github_infra_repo = "your-github-org/terraform_core_infra_deploy"
+
+# Optional: set your numeric GitHub organization/user ID for rename-proof OIDC checks
+# github_owner_id = "12345678"
+
+# Optional: set billing account ID to grant terraform-admin budget management permissions
+# billing_account_id = "000000-000000-000000"
+
+# Optional: enable dedicated Firebase CI/CD Service Account
+enable_firebase_ci_sa = false

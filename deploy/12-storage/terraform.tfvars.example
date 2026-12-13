@@ -1,0 +1,10 @@
+project_id             = "your-gcp-project-id"
+region                 = "europe-west1"
+state_bucket           = "your-unique-terraform-state-bucket"
+enable_soc2_compliance = false
+
+buckets = {
+  # app_assets = {
+  #   name = "your-gcp-project-id-app-assets"
+  # }
+}

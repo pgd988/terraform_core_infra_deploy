@@ -1,0 +1,11 @@
+project_id                       = "your-gcp-project-id"
+region                           = "europe-west1"
+zone                             = "europe-west1-b"
+state_bucket                     = "your-unique-terraform-state-bucket"
+enable_soc2_compliance           = false
+enable_default_snapshot_schedule = true
+enable_app_vm                    = false
+enable_db_vm                     = false
+enable_rmq_vm                    = false
+enable_redis_vm                  = false
+enable_monitoring_vm             = false

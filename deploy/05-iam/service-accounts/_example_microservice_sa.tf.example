@@ -1,0 +1,21 @@
+# Example pattern for modular per-microservice Service Account definitions.
+# Copy to `<service-name>_sa.tf` inside a dedicated submodule or wire via
+# `service_accounts_with_roles` in deploy/05-iam/terraform.tfvars.
+#
+# resource "google_service_account" "example_microservice" {
+#   account_id   = "example-microservice-sa"
+#   display_name = "Example Microservice Service Account"
+#   project      = var.project_id
+# }
+#
+# resource "google_project_iam_member" "example_microservice_storage_viewer" {
+#   project = var.project_id
+#   role    = "roles/storage.objectViewer"
+#   member  = "serviceAccount:${google_service_account.example_microservice.email}"
+# }
+#
+# resource "google_service_account_iam_member" "example_microservice_wi" {
+#   service_account_id = google_service_account.example_microservice.name
+#   role               = "roles/iam.workloadIdentityUser"
+#   member             = "serviceAccount:${var.project_id}.svc.id.goog[app-namespace/example-microservice-ksa]"
+# }

@@ -1,93 +1,143 @@
+variable "project_id" {
+  description = "The GCP project ID."
+  type        = string
+}
+
 variable "create_vm" {
-  description = "Whether to create the VM and associated resources"
+  description = "Whether to create the VM and associated resources."
   type        = bool
   default     = true
 }
 
 variable "name" {
-  description = "Name of the VM"
+  description = "Name of the Compute Engine VM."
   type        = string
 }
 
 variable "machine_type" {
-  description = "Machine type for the VM"
+  description = "GCE machine type."
   type        = string
 }
 
 variable "zone" {
-  description = "Zone to deploy the VM"
+  description = "GCP zone."
   type        = string
 }
 
 variable "region" {
-  description = "Region to deploy the VM (required if allocating a static IP)"
+  description = "GCP region (used for static IP allocation)."
   type        = string
 }
 
+variable "deletion_protection" {
+  description = "Protect the VM against accidental deletion."
+  type        = bool
+  default     = true
+}
+
 variable "tags" {
-  description = "Network tags for the VM"
+  description = "Network firewall tags for the VM."
   type        = list(string)
   default     = ["ssh-allow"]
 }
 
 variable "boot_disk_image" {
-  description = "Image for the boot disk"
+  description = "OS image for the boot disk."
   type        = string
 }
 
 variable "boot_disk_size" {
-  description = "Size of the boot disk in GB"
+  description = "Boot disk size in GB."
   type        = number
 }
 
 variable "boot_disk_type" {
-  description = "Type of the boot disk"
+  description = "Boot disk type (pd-standard, pd-balanced, pd-ssd)."
   type        = string
-  default     = "pd-standard"
+  default     = "pd-balanced"
+}
+
+variable "boot_disk_auto_delete" {
+  description = "Auto-delete boot disk on VM deletion (defaults to false to protect data)."
+  type        = bool
+  default     = false
+}
+
+variable "resource_policies" {
+  description = "List of snapshot schedule resource policy names to attach to the boot disk."
+  type        = list(string)
+  default     = []
 }
 
 variable "subnetwork_id" {
-  description = "The subnetwork to attach the VM to"
+  description = "Subnetwork self-link/ID."
   type        = string
 }
 
 variable "ip_type" {
-  description = "Type of IP to allocate: EXTERNAL_STATIC, INTERNAL_STATIC, or INTERNAL_EPHEMERAL"
+  description = "IP allocation mode: EXTERNAL_STATIC, EXTERNAL_EPHEMERAL, INTERNAL_STATIC, or INTERNAL_EPHEMERAL."
   type        = string
   default     = "INTERNAL_EPHEMERAL"
 
   validation {
-    condition     = contains(["EXTERNAL_STATIC", "INTERNAL_STATIC", "INTERNAL_EPHEMERAL"], var.ip_type)
-    error_message = "ip_type must be EXTERNAL_STATIC, INTERNAL_STATIC, or INTERNAL_EPHEMERAL."
+    condition     = contains(["EXTERNAL_STATIC", "EXTERNAL_EPHEMERAL", "INTERNAL_STATIC", "INTERNAL_EPHEMERAL"], var.ip_type)
+    error_message = "ip_type must be EXTERNAL_STATIC, EXTERNAL_EPHEMERAL, INTERNAL_STATIC, or INTERNAL_EPHEMERAL."
   }
 }
 
 variable "metadata" {
-  description = "Metadata key/value pairs to make available from within the instance"
+  description = "Optional GCE instance metadata map."
   type        = map(string)
   default     = {}
 }
 
 variable "labels" {
-  description = "Labels to apply to the VM instance"
+  description = "GCP resource labels."
   type        = map(string)
   default     = {}
 }
 
 variable "kms_key_name" {
-  description = "KMS key self link for boot disk encryption"
+  description = "Optional Cloud KMS CryptoKey ID for boot disk CMEK."
   type        = string
   default     = ""
 }
 
 variable "enable_confidential_compute" {
-  description = "Enable confidential computing"
+  description = "Enable Confidential Computing on the VM."
   type        = bool
   default     = false
 }
 
 variable "enable_oslogin" {
-  description = "Enable OS Login"
+  description = "Enable OS Login IAM-based SSH authentication."
+  type        = bool
+  default     = true
+}
+
+variable "create_instance_group" {
+  description = "Create an unmanaged instance group containing this VM."
   type        = bool
   default     = false
+}
+
+variable "instance_group_named_ports" {
+  description = "Named ports exposed by the unmanaged instance group."
+  type = list(object({
+    name = string
+    port = number
+  }))
+  default = []
+}
+
+variable "service_account_email" {
+  description = "Optional dedicated least-privilege Service Account email attached to the VM."
+  type        = string
+  default     = null
+}
+
+variable "service_account_scopes" {
+  description = "OAuth scopes for the attached VM Service Account."
+  type        = list(string)
+  default     = ["https://www.googleapis.com/auth/cloud-platform"]
 }

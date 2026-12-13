@@ -1,0 +1,210 @@
+# ==============================================================================
+# GitHub Actions CI/CD Pipeline for Multi-State GCP Terraform Platform
+#
+# Keyless 3-stage workflow powered by GCP Workload Identity Federation (OIDC):
+#   1. validate : Format check, offline terraform test suite, leak guardrails,
+#                 and Trivy secret scanning (no GCP credentials required)
+#   2. plan     : Sequential plan across enabled deploy/ layers (00-14)
+#   3. apply    : Manual-approval deployment gate via GitHub Environments
+#
+# Required GitHub Repository / Environment Variables for plan & apply:
+#   - GCP_WIF_PROVIDER      : projects/<NUM>/locations/global/workloadIdentityPools/<POOL>/providers/<PROVIDER>
+#   - GITHUB_ACTIONS_WIF_SA : github-actions-tf@<PROJECT_ID>.iam.gserviceaccount.com
+#   - TERRAFORM_ADMIN_SA    : terraform-admin@<PROJECT_ID>.iam.gserviceaccount.com
+#   - TF_STATE_BUCKET       : <YOUR_STATE_BUCKET_NAME>
+# ==============================================================================
+
+name: Terraform Multi-State Platform CI/CD
+
+on:
+  pull_request:
+    branches: ["main"]
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+concurrency:
+  group: terraform-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TF_VERSION: "1.11.4"
+  TF_IN_AUTOMATION: "true"
+  TF_PLUGIN_CACHE_DIR: "${{ github.workspace }}/.terraform-plugin-cache"
+
+jobs:
+  # ============================================================================
+  # STAGE 1: Validate (Format, Unit Tests, Data-Leak Guardrails, Secret Scan)
+  # ============================================================================
+  validate:
+    name: Validate, Test & Secret Scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Cache Terraform providers
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.TF_PLUGIN_CACHE_DIR }}
+          key: terraform-plugins-${{ runner.os }}-${{ hashFiles('**/versions.tf', '**/providers.tf') }}
+          restore-keys: |
+            terraform-plugins-${{ runner.os }}-
+
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive bootstrap deploy modules
+
+      - name: Run data-leak prevention checks
+        run: bash ./scripts/check_leaks.sh
+
+      - name: Run Trivy secret scanner
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: "fs"
+          scan-ref: "."
+          scanners: "secret"
+          exit-code: "1"
+          format: "table"
+
+      - name: Run offline Terraform unit tests
+        run: |
+          mkdir -p "${TF_PLUGIN_CACHE_DIR}"
+          sh ./scripts/run_tests.sh
+
+  # ============================================================================
+  # STAGE 2: Unified Sequential Plan (Layers 00 through 14)
+  # ============================================================================
+  plan:
+    name: Terraform Plan (Multi-State)
+    needs: [validate]
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: plan
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify required WIF variables are configured
+        run: |
+          for var_name in GCP_WIF_PROVIDER GITHUB_ACTIONS_WIF_SA TERRAFORM_ADMIN_SA TF_STATE_BUCKET; do
+            if [ -z "${!var_name:-}" ]; then
+              echo "ERROR: Required GitHub Actions variable '${var_name}' is not set." >&2
+              echo "Run bootstrap/ first and configure repository/environment variables." >&2
+              exit 1
+            fi
+          done
+        env:
+          GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+          GITHUB_ACTIONS_WIF_SA: ${{ vars.GITHUB_ACTIONS_WIF_SA }}
+          TERRAFORM_ADMIN_SA: ${{ vars.TERRAFORM_ADMIN_SA }}
+          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+
+      - name: Authenticate to GCP via Workload Identity Federation (Keyless OIDC)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GITHUB_ACTIONS_WIF_SA }}
+          token_format: "access_token"
+          access_token_lifetime: "3600s"
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Cache Terraform providers
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.TF_PLUGIN_CACHE_DIR }}
+          key: terraform-plugins-${{ runner.os }}-${{ hashFiles('**/versions.tf', '**/providers.tf') }}
+          restore-keys: |
+            terraform-plugins-${{ runner.os }}-
+
+      - name: Run sequential Terraform plan across enabled layers
+        env:
+          STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          GOOGLE_IMPERSONATE_SERVICE_ACCOUNT: ${{ vars.TERRAFORM_ADMIN_SA }}
+        run: |
+          mkdir -p "${TF_PLUGIN_CACHE_DIR}"
+          if [ ! -f deploy/common.tfvars ]; then
+            echo "ERROR: deploy/common.tfvars is missing. Populate it from deploy/common.tfvars.example (or inject via environment configuration) before running plan." >&2
+            exit 1
+          fi
+          bash ./deploy/runner.sh plan
+
+      - name: Upload consolidated plan artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-plans-${{ github.sha }}
+          path: |
+            raw_plan.log
+            deploy/*/tfplan
+          retention-days: 7
+          if-no-files-found: error
+
+  # ============================================================================
+  # STAGE 3: Manual Approval Apply Gate (Configure Required Reviewers on 'apply')
+  # ============================================================================
+  apply:
+    name: Terraform Apply (Manual Approval)
+    needs: [plan]
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: apply
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download plan artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: terraform-plans-${{ github.sha }}
+          path: .
+
+      - name: Authenticate to GCP via Workload Identity Federation (Keyless OIDC)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GITHUB_ACTIONS_WIF_SA }}
+          token_format: "access_token"
+          access_token_lifetime: "3600s"
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Cache Terraform providers
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.TF_PLUGIN_CACHE_DIR }}
+          key: terraform-plugins-${{ runner.os }}-${{ hashFiles('**/versions.tf', '**/providers.tf') }}
+          restore-keys: |
+            terraform-plugins-${{ runner.os }}-
+
+      - name: Apply saved plans sequentially across enabled layers
+        env:
+          STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          GOOGLE_IMPERSONATE_SERVICE_ACCOUNT: ${{ vars.TERRAFORM_ADMIN_SA }}
+        run: |
+          mkdir -p "${TF_PLUGIN_CACHE_DIR}"
+          bash ./deploy/runner.sh apply
