@@ -132,3 +132,39 @@ run "reject_tls_1_3_without_restricted_profile" {
     google_compute_ssl_policy.default,
   ]
 }
+
+run "verify_argocd_only_when_enable_helm_false" {
+  command = plan
+
+  variables {
+    enable_helm   = false
+    enable_argocd = true
+    argocd_domain = "acd.example.com"
+  }
+
+  assert {
+    condition     = length(google_compute_url_map.url_map) == 1
+    error_message = "URL map must still be created when enable_helm is false and another backend (ArgoCD) is enabled."
+  }
+
+  assert {
+    condition     = length(google_compute_target_https_proxy.https_proxy) == 1
+    error_message = "HTTPS proxy must attach cleanly without url_map[0] index crash when enable_helm is false."
+  }
+}
+
+run "verify_no_crash_when_all_backends_disabled" {
+  command = plan
+
+  variables {
+    create_lb     = true
+    enable_helm   = false
+    enable_argocd = false
+    enable_rmq_vm = false
+  }
+
+  assert {
+    condition     = length(google_compute_url_map.url_map) == 0 && length(google_compute_target_https_proxy.https_proxy) == 0
+    error_message = "LB resources must cleanly scale to 0 without index crashes when all backends are disabled."
+  }
+}

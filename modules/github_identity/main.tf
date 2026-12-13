@@ -1,8 +1,8 @@
 locals {
-  sanitized_owner = replace(replace(replace(var.github_owner, "^(https?://[^/]+/|git@[^:]+:)", ""), "\\.git$", ""), "^/+", "")
+  sanitized_owner = trim(replace(replace(var.github_owner, "/^(https?://[^/]+/|git@[^:]+:)/", ""), "/\\.git$/", ""), "/")
   sanitized_repos = [
     for r in var.github_repositories :
-    replace(replace(replace(r, "^(https?://[^/]+/|git@[^:]+:)", ""), "\\.git$", ""), "^/+", "")
+    trim(replace(replace(r, "/^(https?://[^/]+/|git@[^:]+:)/", ""), "/\\.git$/", ""), "/")
   ]
 
   # Default CEL attribute condition strictly enforces GitHub org/owner isolation on multi-tenant github.com.

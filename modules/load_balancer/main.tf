@@ -5,6 +5,9 @@
 locals {
   gke_zones = length(var.neg_zones) > 0 ? var.neg_zones : [var.zone]
 
+  has_any_backend = var.enable_helm || var.enable_argocd || var.enable_rmq_vm
+  lb_enabled      = var.create_lb && local.has_any_backend
+
   ssl_domains = sort(distinct(compact(concat(
     [var.main_domain],
     var.enable_argocd ? [var.argocd_domain] : [],
@@ -16,10 +19,19 @@ locals {
   # when create_before_destroy replaces the managed cert on domain list changes.
   ssl_cert_hash   = substr(sha256(join(",", local.ssl_domains)), 0, 8)
   ssl_cert_prefix = trimsuffix(substr(var.lb_name, 0, min(length(var.lb_name), 48)), "-")
+
+  # Select default backend across whichever backend is enabled so enable_helm = false never crashes url_map[0]
+  default_backend_service_id = (
+    var.enable_helm ? google_compute_backend_service.ingress_nginx_backend[0].id : (
+      var.enable_argocd ? google_compute_backend_service.argocd_backend[0].id : (
+        var.enable_rmq_vm ? google_compute_backend_service.rabbitmq_backend[0].id : null
+      )
+    )
+  )
 }
 
 resource "google_compute_managed_ssl_certificate" "default" {
-  count   = var.create_lb ? 1 : 0
+  count   = local.lb_enabled ? 1 : 0
   project = var.project_id
   name    = "${local.ssl_cert_prefix}-cert-${local.ssl_cert_hash}"
 
@@ -33,7 +45,7 @@ resource "google_compute_managed_ssl_certificate" "default" {
 }
 
 resource "google_compute_ssl_policy" "default" {
-  count           = var.create_lb ? 1 : 0
+  count           = local.lb_enabled ? 1 : 0
   project         = var.project_id
   name            = "${local.ssl_cert_prefix}-ssl-policy"
   description     = "Enforces minimum ${var.ssl_policy_min_tls_version} (${var.ssl_policy_profile} profile) on the HTTPS Load Balancer"
@@ -53,14 +65,14 @@ resource "google_compute_ssl_policy" "default" {
 # ==========================================
 
 resource "google_compute_global_address" "lb_ip" {
-  count       = var.create_lb ? 1 : 0
+  count       = local.lb_enabled ? 1 : 0
   project     = var.project_id
   name        = "classic-https-lb-ip"
   description = "Static Global External IP for the Classic HTTPS Load Balancer"
 }
 
 resource "google_compute_health_check" "tcp_health_check" {
-  count              = var.create_lb ? 1 : 0
+  count              = local.lb_enabled && (var.enable_helm || var.enable_argocd) ? 1 : 0
   project            = var.project_id
   name               = "gke-app-tcp-health-check"
   check_interval_sec = 5
@@ -72,7 +84,7 @@ resource "google_compute_health_check" "tcp_health_check" {
 }
 
 resource "google_compute_target_https_proxy" "https_proxy" {
-  count            = var.create_lb ? 1 : 0
+  count            = local.lb_enabled ? 1 : 0
   project          = var.project_id
   name             = "app-https-proxy"
   url_map          = google_compute_url_map.url_map[0].id
@@ -81,7 +93,7 @@ resource "google_compute_target_https_proxy" "https_proxy" {
 }
 
 resource "google_compute_global_forwarding_rule" "https_forwarding_rule" {
-  count                 = var.create_lb ? 1 : 0
+  count                 = local.lb_enabled ? 1 : 0
   project               = var.project_id
   name                  = "app-https-forwarding-rule"
   target                = google_compute_target_https_proxy.https_proxy[0].id
@@ -160,10 +172,10 @@ resource "google_compute_backend_service" "rabbitmq_backend" {
 }
 
 resource "google_compute_url_map" "url_map" {
-  count           = var.create_lb && var.enable_helm ? 1 : 0
+  count           = local.lb_enabled ? 1 : 0
   project         = var.project_id
   name            = var.lb_name
-  default_service = google_compute_backend_service.ingress_nginx_backend[0].id
+  default_service = local.default_backend_service_id
 
   dynamic "host_rule" {
     for_each = var.enable_argocd ? [1] : []

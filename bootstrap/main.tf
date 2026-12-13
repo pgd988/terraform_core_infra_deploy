@@ -1,7 +1,7 @@
 locals {
-  # Sanitize URLs or git paths to clean 'owner/repo' and 'owner' slugs
-  sanitized_infra_repo = replace(replace(replace(var.github_infra_repo, "^(https?://[^/]+/|git@[^:]+:)", ""), "\\.git$", ""), "^/+", "")
-  sanitized_owner      = replace(replace(replace(var.github_owner, "^(https?://[^/]+/|git@[^:]+:)", ""), "\\.git$", ""), "^/+", "")
+  # Sanitize HTTPS/SSH URLs or git paths to clean 'owner/repo' and 'owner' slugs
+  sanitized_infra_repo = trim(replace(replace(var.github_infra_repo, "/^(https?://[^/]+/|git@[^:]+:)/", ""), "/\\.git$/", ""), "/")
+  sanitized_owner      = trim(replace(replace(var.github_owner, "/^(https?://[^/]+/|git@[^:]+:)/", ""), "/\\.git$/", ""), "/")
 
   # Infrastructure CI SA WIF member: strictly scoped to the infrastructure repository
   wif_infra_member = "principalSet://iam.googleapis.com/${module.github_identity.pool_name}/attribute.repository/${local.sanitized_infra_repo}"

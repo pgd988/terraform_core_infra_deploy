@@ -28,12 +28,17 @@ echo "==========================================================================
 echo " Running Data-Leak Prevention Checks..."
 echo "================================================================================"
 
-# 1. Disallow non-example *.tfvars and *.tfvars.json files
-FORBIDDEN_TFVARS=$(find . \( -name ".git" -o -name ".terraform" -o -name ".terraform-plugin-cache" \) -prune -o \
-  \( -name "*.tfvars" -o -name "*.tfvars.json" \) -print)
-if [ -n "${FORBIDDEN_TFVARS}" ]; then
-  report_error "Found forbidden non-example tfvars file(s) (commit only *.tfvars.example):"
-  echo "${FORBIDDEN_TFVARS}" >&2
+# 1. Disallow non-example *.tfvars and *.tfvars.json files (unless explicitly opted in for a private downstream fork)
+ALLOW_COMMITTED_TFVARS="${ALLOW_COMMITTED_TFVARS:-false}"
+if [ "${ALLOW_COMMITTED_TFVARS}" = "true" ]; then
+  echo "[INFO] ALLOW_COMMITTED_TFVARS=true: allowing committed *.tfvars (still scanning all files for secrets, keys, tokens, state, and billing IDs)."
+else
+  FORBIDDEN_TFVARS=$(find . \( -name ".git" -o -name ".terraform" -o -name ".terraform-plugin-cache" \) -prune -o \
+    \( -name "*.tfvars" -o -name "*.tfvars.json" \) -print)
+  if [ -n "${FORBIDDEN_TFVARS}" ]; then
+    report_error "Found forbidden non-example tfvars file(s) (commit only *.tfvars.example, or set ALLOW_COMMITTED_TFVARS=true in a private downstream fork):"
+    echo "${FORBIDDEN_TFVARS}" >&2
+  fi
 fi
 
 # 2. Disallow *.tfstate*, *tfplan*, and .DS_Store files

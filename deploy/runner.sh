@@ -56,7 +56,7 @@ resolve_state_bucket() {
 
   if [ -f "${COMMON_TFVARS}" ]; then
     local bucket
-    bucket=$(grep -E "^[[:space:]]*state_bucket[[:space:]]*=" "${COMMON_TFVARS}" | head -n 1 | awk -F'=' '{print $2}' | sed -e 's/#.*//' | tr -d ' "[:space:]')
+    bucket=$(grep -E "^[[:space:]]*state_bucket[[:space:]]*=" "${COMMON_TFVARS}" | head -n 1 | awk -F'=' '{print $2}' | sed -e 's/#.*//' | tr -d ' "[:space:]' || true)
     if [ -n "${bucket}" ]; then
       echo "${bucket}"
       return
@@ -92,7 +92,7 @@ is_module_enabled() {
 
   if [ -f "${COMMON_TFVARS}" ]; then
     local val
-    val=$(grep -E "^[[:space:]]*${var_name}[[:space:]]*=" "${COMMON_TFVARS}" | head -n 1 | awk -F'=' '{print $2}' | sed -e 's/#.*//' | tr -d ' "[:space:]')
+    val=$(grep -E "^[[:space:]]*${var_name}[[:space:]]*=" "${COMMON_TFVARS}" | head -n 1 | awk -F'=' '{print $2}' | sed -e 's/#.*//' | tr -d ' "[:space:]' || true)
     if [ "${val}" = "false" ]; then
       return 1
     fi
@@ -103,7 +103,7 @@ is_module_enabled() {
 
 sync_variables() {
   echo -e "${CYAN}>>> Synchronizing variables from deploy/common.tfvars...${RESET}"
-  "${DEPLOY_DIR}/init.sh" --sync-only
+  "${DEPLOY_DIR}/init.sh" --bootstrap-examples --sync-only
 }
 
 plan_all() {
@@ -115,7 +115,10 @@ plan_all() {
     exit 1
   fi
 
-  sync_variables
+  if ! sync_variables; then
+    echo -e "${RED}Error: Failed to synchronize variables from ${COMMON_TFVARS}${RESET}" >&2
+    exit 1
+  fi
 
   rm -f "${RAW_PLAN_LOG}"
   touch "${RAW_PLAN_LOG}"
@@ -171,8 +174,8 @@ plan_all() {
       echo "================================================================================"
     } >> "${RAW_PLAN_LOG}"
 
+    # Capture subshell exit code without toggling global `set -e` (script runs with `set -uo pipefail`)
     local exit_code=0
-    set +e
     (
       cd "${mod_dir}"
       set -o pipefail
@@ -181,7 +184,6 @@ plan_all() {
       exit "${PIPESTATUS[0]}"
     )
     exit_code=$?
-    set -e
     rm -f "${mod_dir}/tfplan"
     echo "" >> "${RAW_PLAN_LOG}"
 
@@ -214,7 +216,10 @@ apply_all() {
     exit 1
   fi
 
-  sync_variables
+  if ! sync_variables; then
+    echo -e "${RED}Error: Failed to synchronize variables from ${COMMON_TFVARS}${RESET}" >&2
+    exit 1
+  fi
 
   echo ""
   echo "================================================================================"
@@ -314,7 +319,10 @@ case "${1:-}" in
     apply_all
     ;;
   sync)
-    sync_variables
+    if ! sync_variables; then
+    echo -e "${RED}Error: Failed to synchronize variables from ${COMMON_TFVARS}${RESET}" >&2
+    exit 1
+  fi
     ;;
   *)
     echo "Usage: $0 {plan|apply|sync}"

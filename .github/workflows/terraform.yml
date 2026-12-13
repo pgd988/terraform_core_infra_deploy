@@ -5,19 +5,33 @@
 #   1. validate : Format check, lockfile-enforced root validation, TFLint,
 #                 offline terraform test suite, leak guardrails, and Trivy
 #                 secret + IaC misconfiguration scans (no GCP credentials required)
-#   2. plan     : Sequential plan across enabled deploy/ layers (00-15)
+#   2. plan     : Sequential plan across enabled deploy/ layers (00-15) on
+#                 same-repo pull_request, push to main, and workflow_dispatch
+#                 (automatically skipped when GCP_WIF_PROVIDER is unset, e.g. in template repo)
 #   3. apply    : Manual-approval deployment gate via GitHub Environments
+#                 (push to main / workflow_dispatch only; never on pull_request)
 #
 # Security & Supply-Chain Controls:
 #   - Every third-party GitHub Action is pinned to an immutable 40-char commit SHA
 #   - Root .terraform.lock.hcl files are committed and enforced with `-lockfile=readonly` (no automatic upgrades)
 #   - Binary `tfplan` files are NEVER uploaded as CI artifacts
+#   - Fork pull requests are excluded from OIDC credential access
 #
 # Required GitHub Repository / Environment Variables for plan & apply:
 #   - GCP_WIF_PROVIDER      : projects/<NUM>/locations/global/workloadIdentityPools/<POOL>/providers/<PROVIDER>
 #   - GITHUB_ACTIONS_WIF_SA : github-actions-tf@<PROJECT_ID>.iam.gserviceaccount.com
 #   - TERRAFORM_ADMIN_SA    : terraform-admin@<PROJECT_ID>.iam.gserviceaccount.com
 #   - TF_STATE_BUCKET       : <YOUR_STATE_BUCKET_NAME>
+#   - ENABLE_TERRAFORM_CI   : Set to "true" at repository level if GCP_WIF_PROVIDER is stored per-Environment
+#                             instead of at repository level (job-level `if:` only reads repo-level `vars`).
+#
+# Downstream Configuration Handoff (pick either path):
+#   - Path A (Recommended — zero committed tfvars): Set GitHub Environment variable
+#     `TF_COMMON_TFVARS` (or secret `TF_COMMON_TFVARS_SECRET`) with your `common.tfvars`
+#     contents, plus optional secret `GCP_BILLING_ACCOUNT_ID` (`TF_VAR_billing_account_id`)
+#     and optional `TF_LAYER_TFVARS_B64` (base64 tar of custom `deploy/*/terraform.tfvars`).
+#   - Path B (Private downstream GitOps repo): Commit non-secret `deploy/common.tfvars`
+#     and layer `deploy/*/terraform.tfvars` and set repo variable `ALLOW_COMMITTED_TFVARS=true`.
 # ==============================================================================
 
 name: Terraform Multi-State Platform CI/CD
@@ -70,6 +84,8 @@ jobs:
         run: terraform fmt -check -recursive bootstrap deploy modules
 
       - name: Run data-leak prevention checks
+        env:
+          ALLOW_COMMITTED_TFVARS: ${{ vars.ALLOW_COMMITTED_TFVARS || 'false' }}
         run: bash ./scripts/check_leaks.sh
 
       - name: Run Trivy secret scanner
@@ -122,12 +138,17 @@ jobs:
           sh ./scripts/run_tests.sh
 
   # ============================================================================
-  # STAGE 2: Unified Sequential Plan (Layers 00 through 15)
+  # STAGE 2: Unified Sequential Plan (Layers 00 through 15 — PRs + Main)
   # ============================================================================
   plan:
     name: Terraform Plan (Multi-State)
     needs: [validate]
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: >-
+      (vars.GCP_WIF_PROVIDER != '' || vars.ENABLE_TERRAFORM_CI == 'true') && (
+        github.event_name == 'push' ||
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+      )
     runs-on: ubuntu-latest
     environment: plan
     permissions:
@@ -152,6 +173,36 @@ jobs:
           GITHUB_ACTIONS_WIF_SA: ${{ vars.GITHUB_ACTIONS_WIF_SA }}
           TERRAFORM_ADMIN_SA: ${{ vars.TERRAFORM_ADMIN_SA }}
           TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+
+      - name: Materialize downstream Terraform configuration
+        env:
+          TF_COMMON_TFVARS_VAR: ${{ vars.TF_COMMON_TFVARS }}
+          TF_COMMON_TFVARS_SECRET: ${{ secrets.TF_COMMON_TFVARS_SECRET }}
+          TF_LAYER_TFVARS_B64: ${{ secrets.TF_LAYER_TFVARS_B64 }}
+        run: |
+          if [ ! -f deploy/common.tfvars ]; then
+            if [ -n "${TF_COMMON_TFVARS_SECRET}" ]; then
+              printf '%s\n' "${TF_COMMON_TFVARS_SECRET}" > deploy/common.tfvars
+              chmod 600 deploy/common.tfvars
+            elif [ -n "${TF_COMMON_TFVARS_VAR}" ]; then
+              printf '%s\n' "${TF_COMMON_TFVARS_VAR}" > deploy/common.tfvars
+              chmod 600 deploy/common.tfvars
+            else
+              echo "ERROR: deploy/common.tfvars is missing and neither TF_COMMON_TFVARS nor TF_COMMON_TFVARS_SECRET is set." >&2
+              echo "Configure TF_COMMON_TFVARS in GitHub Environment 'plan' (Path A), or commit non-secret deploy/common.tfvars with ALLOW_COMMITTED_TFVARS=true (Path B)." >&2
+              exit 1
+            fi
+          fi
+          if [ -n "${TF_LAYER_TFVARS_B64}" ]; then
+            printf '%s' "${TF_LAYER_TFVARS_B64}" | base64 -d > /tmp/layer-tfvars.tar.gz
+            if tar -tzf /tmp/layer-tfvars.tar.gz | grep -qvE '^(\./)?deploy/[0-9][0-9]-[a-z0-9-]+/terraform\.tfvars$'; then
+              echo "ERROR: TF_LAYER_TFVARS_B64 may only contain deploy/<NN-layer>/terraform.tfvars files." >&2
+              rm -f /tmp/layer-tfvars.tar.gz
+              exit 1
+            fi
+            tar -xzf /tmp/layer-tfvars.tar.gz --no-same-owner
+            rm -f /tmp/layer-tfvars.tar.gz
+          fi
 
       - name: Authenticate to GCP via Workload Identity Federation (Keyless OIDC)
         uses: google-github-actions/auth@71f986410dfbc7added4569d411d040a91dc6935 # v2.1.8
@@ -179,13 +230,24 @@ jobs:
         env:
           STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
           GOOGLE_IMPERSONATE_SERVICE_ACCOUNT: ${{ vars.TERRAFORM_ADMIN_SA }}
+          GCP_BILLING_ACCOUNT_ID: ${{ secrets.GCP_BILLING_ACCOUNT_ID }}
         run: |
           mkdir -p "${TF_PLUGIN_CACHE_DIR}"
-          if [ ! -f deploy/common.tfvars ]; then
-            echo "ERROR: deploy/common.tfvars is missing. Populate it from deploy/common.tfvars.example (or inject via environment configuration) before running plan." >&2
-            exit 1
+          if [ -n "${GCP_BILLING_ACCOUNT_ID:-}" ]; then
+            export TF_VAR_billing_account_id="${GCP_BILLING_ACCOUNT_ID}"
           fi
           bash ./deploy/runner.sh plan
+
+      - name: Publish plan summary to GitHub Actions Step Summary
+        if: always() && hashFiles('raw_plan.log') != ''
+        run: |
+          {
+            echo "## Multi-State Terraform Plan Summary"
+            echo ""
+            echo '```text'
+            grep -E '^>>> \[|^Plan:|^No changes\.|^Error:' raw_plan.log || tail -n 100 raw_plan.log
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
 
       # Upload ONLY the sanitized human-readable plan summary log.
       # Never upload binary `deploy/*/tfplan` files as CI artifacts: binary plan files
@@ -204,7 +266,7 @@ jobs:
   apply:
     name: Terraform Apply (Manual Approval)
     needs: [plan]
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: (vars.GCP_WIF_PROVIDER != '' || vars.ENABLE_TERRAFORM_CI == 'true') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     environment: apply
     permissions:
@@ -228,6 +290,35 @@ jobs:
           GITHUB_ACTIONS_WIF_SA: ${{ vars.GITHUB_ACTIONS_WIF_SA }}
           TERRAFORM_ADMIN_SA: ${{ vars.TERRAFORM_ADMIN_SA }}
           TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+
+      - name: Materialize downstream Terraform configuration
+        env:
+          TF_COMMON_TFVARS_VAR: ${{ vars.TF_COMMON_TFVARS }}
+          TF_COMMON_TFVARS_SECRET: ${{ secrets.TF_COMMON_TFVARS_SECRET }}
+          TF_LAYER_TFVARS_B64: ${{ secrets.TF_LAYER_TFVARS_B64 }}
+        run: |
+          if [ ! -f deploy/common.tfvars ]; then
+            if [ -n "${TF_COMMON_TFVARS_SECRET}" ]; then
+              printf '%s\n' "${TF_COMMON_TFVARS_SECRET}" > deploy/common.tfvars
+              chmod 600 deploy/common.tfvars
+            elif [ -n "${TF_COMMON_TFVARS_VAR}" ]; then
+              printf '%s\n' "${TF_COMMON_TFVARS_VAR}" > deploy/common.tfvars
+              chmod 600 deploy/common.tfvars
+            else
+              echo "ERROR: deploy/common.tfvars is missing and neither TF_COMMON_TFVARS nor TF_COMMON_TFVARS_SECRET is set." >&2
+              exit 1
+            fi
+          fi
+          if [ -n "${TF_LAYER_TFVARS_B64}" ]; then
+            printf '%s' "${TF_LAYER_TFVARS_B64}" | base64 -d > /tmp/layer-tfvars.tar.gz
+            if tar -tzf /tmp/layer-tfvars.tar.gz | grep -qvE '^(\./)?deploy/[0-9][0-9]-[a-z0-9-]+/terraform\.tfvars$'; then
+              echo "ERROR: TF_LAYER_TFVARS_B64 may only contain deploy/<NN-layer>/terraform.tfvars files." >&2
+              rm -f /tmp/layer-tfvars.tar.gz
+              exit 1
+            fi
+            tar -xzf /tmp/layer-tfvars.tar.gz --no-same-owner
+            rm -f /tmp/layer-tfvars.tar.gz
+          fi
 
       - name: Authenticate to GCP via Workload Identity Federation (Keyless OIDC)
         uses: google-github-actions/auth@71f986410dfbc7added4569d411d040a91dc6935 # v2.1.8
@@ -257,10 +348,10 @@ jobs:
         env:
           STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
           GOOGLE_IMPERSONATE_SERVICE_ACCOUNT: ${{ vars.TERRAFORM_ADMIN_SA }}
+          GCP_BILLING_ACCOUNT_ID: ${{ secrets.GCP_BILLING_ACCOUNT_ID }}
         run: |
           mkdir -p "${TF_PLUGIN_CACHE_DIR}"
-          if [ ! -f deploy/common.tfvars ]; then
-            echo "ERROR: deploy/common.tfvars is missing. Populate it from deploy/common.tfvars.example (or inject via environment configuration) before running apply." >&2
-            exit 1
+          if [ -n "${GCP_BILLING_ACCOUNT_ID:-}" ]; then
+            export TF_VAR_billing_account_id="${GCP_BILLING_ACCOUNT_ID}"
           fi
           bash ./deploy/runner.sh apply

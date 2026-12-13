@@ -101,11 +101,14 @@ terraform init -lockfile=readonly
 terraform apply
 ```
 
-Configure the resulting outputs as **GitHub Repository / Environment Variables**:
+Configure the resulting outputs as **GitHub Repository / Environment Variables** (if configured at the Environment level rather than Repository level, also set repository variable `ENABLE_TERRAFORM_CI=true`):
 - `GCP_WIF_PROVIDER`
 - `GITHUB_ACTIONS_WIF_SA`
 - `TERRAFORM_ADMIN_SA`
 - `TF_STATE_BUCKET`
+- **Downstream config handoff** *(choose one)*:
+  - **Path A (Recommended — zero committed `*.tfvars`)**: Set `TF_COMMON_TFVARS` (or secret `TF_COMMON_TFVARS_SECRET`) in your `plan` & `apply` GitHub Environments (plus optional secret `GCP_BILLING_ACCOUNT_ID`). Same-repo PRs automatically run `plan` and post a summary.
+  - **Path B (Private downstream GitOps repo)**: Commit non-secret `deploy/common.tfvars` / layer `terraform.tfvars` and set repository variable `ALLOW_COMMITTED_TFVARS=true` (keep secrets/billing IDs out of Git via `GCP_BILLING_ACCOUNT_ID`).
 
 Uncomment `backend "gcs"` in [bootstrap/backend.tf](./bootstrap/backend.tf) and migrate bootstrap state to GCS:
 

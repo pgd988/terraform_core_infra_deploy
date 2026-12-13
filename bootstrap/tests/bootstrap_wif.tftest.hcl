@@ -49,3 +49,22 @@ run "verify_optional_firebase_ci_sa_enabled" {
     error_message = "Firebase CI SA should be created when enable_firebase_ci_sa is true."
   }
 }
+
+run "verify_https_and_ssh_url_sanitization" {
+  command = plan
+
+  variables {
+    github_owner      = "https://github.com/your-org/"
+    github_infra_repo = "git@github.com:your-org/terraform_core_infra_deploy.git"
+  }
+
+  assert {
+    condition     = endswith(google_service_account_iam_member.github_actions_tf_wif_binding.member, "/attribute.repository/your-org/terraform_core_infra_deploy")
+    error_message = "SSH repo URL must sanitize to clean owner/repo slug in WIF binding."
+  }
+
+  assert {
+    condition     = endswith(google_service_account_iam_member.github_ar_builder_wif_binding.member, "/attribute.repository_owner/your-org")
+    error_message = "HTTPS owner URL with trailing slash must sanitize to clean owner slug in WIF binding."
+  }
+}

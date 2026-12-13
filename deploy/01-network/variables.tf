@@ -69,8 +69,26 @@ variable "enable_private_services_access" {
   default     = true
 }
 
+variable "primary_subnet_cidr" {
+  description = "Primary CIDR range for the default region-derived subnet (core-subnet-<region>) when var.subnets is empty."
+  type        = string
+  default     = "10.0.0.0/24"
+}
+
+variable "gke_pods_cidr" {
+  description = "Secondary CIDR range for GKE pods on the default region-derived subnet."
+  type        = string
+  default     = "10.10.0.0/16"
+}
+
+variable "gke_services_cidr" {
+  description = "Secondary CIDR range for GKE services on the default region-derived subnet."
+  type        = string
+  default     = "10.20.0.0/20"
+}
+
 variable "subnets" {
-  description = "Subnetworks for the primary VPC."
+  description = "Optional custom subnetworks for the primary VPC. When left empty, a default subnet (core-subnet-<var.region>) with gke-pods and gke-services ranges is derived automatically from var.region."
   type = list(object({
     subnet_name           = string
     subnet_ip             = string
@@ -82,24 +100,7 @@ variable "subnets" {
       ip_cidr_range = string
     })), [])
   }))
-  default = [
-    {
-      subnet_name           = "core-subnet-europe-west1"
-      subnet_ip             = "10.0.0.0/24"
-      subnet_region         = "europe-west1"
-      subnet_private_access = true
-      secondary_ip_ranges = [
-        {
-          range_name    = "gke-pods"
-          ip_cidr_range = "10.10.0.0/16"
-        },
-        {
-          range_name    = "gke-services"
-          ip_cidr_range = "10.20.0.0/20"
-        }
-      ]
-    }
-  ]
+  default = []
 }
 
 variable "enable_sandbox_vpc" {
@@ -114,8 +115,14 @@ variable "sandbox_network_name" {
   default     = "sandbox-vpc"
 }
 
+variable "sandbox_subnet_cidr" {
+  description = "CIDR range for the default region-derived sandbox subnet (sandbox-subnet-<region>) when var.sandbox_subnets is empty."
+  type        = string
+  default     = "10.50.0.0/24"
+}
+
 variable "sandbox_subnets" {
-  description = "Subnetworks for the optional sandbox VPC."
+  description = "Optional custom subnetworks for the isolated sandbox VPC. When left empty, sandbox-subnet-<var.region> is derived automatically from var.region."
   type = list(object({
     subnet_name           = string
     subnet_ip             = string
@@ -127,14 +134,7 @@ variable "sandbox_subnets" {
       ip_cidr_range = string
     })), [])
   }))
-  default = [
-    {
-      subnet_name           = "sandbox-subnet-europe-west1"
-      subnet_ip             = "10.50.0.0/24"
-      subnet_region         = "europe-west1"
-      subnet_private_access = true
-    }
-  ]
+  default = []
 }
 
 variable "custom_firewall_rules" {
