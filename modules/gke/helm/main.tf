@@ -1,28 +1,79 @@
 locals {
-  # GKE Managed Secret Manager CSI Driver (`secrets-store-gke.csi.k8s.io`, provider: gke)
-  # mounts secret payloads directly into pods via tmpfs using Workload Identity (`argocd-secrets-sa`),
-  # keeping private keys and OAuth client secrets completely out of Terraform state and etcd.
-  # For ArgoCD K8s Secret objects (`argocd-repo-creds` / `argocd-oauth-secret`), sync from the
-  # same GSM containers using External Secrets Operator bound to `argocd-secrets-sa` or out-of-band.
+  # External Secrets Operator (`external-secrets.io/v1`) authenticates to GCP Secret Manager
+  # via GKE Workload Identity (`argocd-external-secrets` -> `argocd-secrets-sa`) and reconciles
+  # native Kubernetes Secrets (`argocd-repo-creds` & `argocd-oauth-secret`) that ArgoCD and Dex
+  # actually consume at runtime — with zero plaintext credentials ever entering Terraform state.
+  argocd_eso_needed   = var.argocd_ssh_key_ready || (var.enable_argocd_oauth && var.argocd_oauth_ready)
+  argocd_git_repo_url = var.argocd_git_repo_url != "" ? var.argocd_git_repo_url : "git@github.com:your-org/argocd-bootstrap.git"
+
   argocd_extra_objects = concat(
-    var.argocd_ssh_key_ready ? [
+    local.argocd_eso_needed ? [
       {
-        apiVersion = "secrets-store.csi.x-k8s.io/v1"
-        kind       = "SecretProviderClass"
+        apiVersion = "external-secrets.io/v1"
+        kind       = "SecretStore"
         metadata = {
-          name      = "argocd-git-ssh-creds"
+          name      = "gcp-secret-manager"
           namespace = var.argocd_namespace
         }
         spec = {
-          provider = "gke"
-          parameters = {
-            secrets = yamlencode([
-              {
-                resourceName = "projects/${var.project_id}/secrets/${var.argocd_ssh_secret_id}/versions/latest"
-                fileName     = "sshPrivateKey"
+          provider = {
+            gcpsm = {
+              projectID = var.project_id
+              auth = {
+                workloadIdentity = {
+                  clusterLocation  = var.gke_cluster_location
+                  clusterName      = var.gke_cluster_name
+                  clusterProjectID = var.project_id
+                  serviceAccountRef = {
+                    name = var.argocd_external_secrets_ksa_name
+                  }
+                }
               }
-            ])
+            }
           }
+        }
+      }
+    ] : [],
+    var.argocd_ssh_key_ready ? [
+      {
+        apiVersion = "external-secrets.io/v1"
+        kind       = "ExternalSecret"
+        metadata = {
+          name      = "argocd-repo-creds"
+          namespace = var.argocd_namespace
+        }
+        spec = {
+          refreshInterval = "1h"
+          secretStoreRef = {
+            name = "gcp-secret-manager"
+            kind = "SecretStore"
+          }
+          target = {
+            name           = "argocd-repo-creds"
+            creationPolicy = "Owner"
+            template = {
+              type = "Opaque"
+              metadata = {
+                labels = {
+                  "argocd.argoproj.io/secret-type" = "repo-creds"
+                }
+              }
+              data = {
+                type = "git"
+                url  = dirname(local.argocd_git_repo_url)
+                # Escaped for ArgoCD Helm chart's `tpl` pass so rendered YAML passes literal `{{ .sshPrivateKey }}` to ESO
+                sshPrivateKey = "{{ \"{{ .sshPrivateKey }}\" }}"
+              }
+            }
+          }
+          data = [
+            {
+              secretKey = "sshPrivateKey"
+              remoteRef = {
+                key = var.argocd_ssh_secret_id
+              }
+            }
+          ]
         }
       }
     ] : [],
@@ -40,7 +91,7 @@ locals {
         spec = {
           project = "default"
           source = {
-            repoURL        = var.argocd_git_repo_url != "" ? var.argocd_git_repo_url : "git@github.com:your-org/argocd-bootstrap.git"
+            repoURL        = local.argocd_git_repo_url
             targetRevision = "main"
             path           = "CD/apps"
           }
@@ -59,26 +110,74 @@ locals {
     ] : [],
     var.enable_argocd_oauth && var.argocd_oauth_ready ? [
       {
-        apiVersion = "secrets-store.csi.x-k8s.io/v1"
-        kind       = "SecretProviderClass"
+        apiVersion = "external-secrets.io/v1"
+        kind       = "ExternalSecret"
         metadata = {
-          name      = "argocd-oauth-creds"
+          name      = "argocd-oauth-secret"
           namespace = var.argocd_namespace
         }
         spec = {
-          provider = "gke"
-          parameters = {
-            secrets = yamlencode([
-              {
-                resourceName = "projects/${var.project_id}/secrets/${var.argocd_oauth_secret_id}/versions/latest"
-                fileName     = "clientSecret"
-              }
-            ])
+          refreshInterval = "1h"
+          secretStoreRef = {
+            name = "gcp-secret-manager"
+            kind = "SecretStore"
           }
+          target = {
+            name           = "argocd-oauth-secret"
+            creationPolicy = "Owner"
+            template = {
+              type = "Opaque"
+              metadata = {
+                labels = {
+                  "app.kubernetes.io/part-of" = "argocd"
+                }
+              }
+            }
+          }
+          data = [
+            {
+              secretKey = "clientSecret"
+              remoteRef = {
+                key = var.argocd_oauth_secret_id
+              }
+            }
+          ]
         }
       }
     ] : []
   )
+}
+
+resource "helm_release" "external_secrets" {
+  count = var.enable_helm && (var.enable_external_secrets || var.enable_argocd) ? 1 : 0
+
+  name             = "external-secrets"
+  repository       = "https://charts.external-secrets.io"
+  chart            = "external-secrets"
+  version          = var.external_secrets_chart_version
+  namespace        = "external-secrets"
+  create_namespace = true
+  cleanup_on_fail  = true
+
+  set {
+    name  = "installCRDs"
+    value = "true"
+  }
+
+  set {
+    name  = "nodeSelector.env"
+    value = var.node_selector_env
+  }
+
+  set {
+    name  = "webhook.nodeSelector.env"
+    value = var.node_selector_env
+  }
+
+  set {
+    name  = "certController.nodeSelector.env"
+    value = var.node_selector_env
+  }
 }
 
 resource "helm_release" "ingress_nginx_default" {
@@ -114,6 +213,8 @@ resource "helm_release" "argocd" {
     prevent_destroy = true
   }
 
+  depends_on = [helm_release.external_secrets]
+
   values = [
     file("${path.module}/helm/argocd/values.yaml"),
     yamlencode(merge(
@@ -122,75 +223,6 @@ resource "helm_release" "argocd" {
           domain = var.argocd_domain
         }
       },
-      var.argocd_secrets_sa_email != null && var.argocd_secrets_sa_email != "" ? {
-        repoServer = merge(
-          {
-            serviceAccount = {
-              annotations = {
-                "iam.gke.io/gcp-service-account" = var.argocd_secrets_sa_email
-              }
-            }
-          },
-          var.argocd_ssh_key_ready ? {
-            volumes = [
-              {
-                name = "argocd-git-ssh-csi"
-                csi = {
-                  driver   = "secrets-store-gke.csi.k8s.io"
-                  readOnly = true
-                  volumeAttributes = {
-                    secretProviderClass = "argocd-git-ssh-creds"
-                  }
-                }
-              }
-            ]
-            volumeMounts = [
-              {
-                name      = "argocd-git-ssh-csi"
-                mountPath = "/mnt/secrets-store/git-ssh"
-                readOnly  = true
-              }
-            ]
-          } : {}
-        )
-        server = {
-          serviceAccount = {
-            annotations = {
-              "iam.gke.io/gcp-service-account" = var.argocd_secrets_sa_email
-            }
-          }
-        }
-        dex = merge(
-          {
-            serviceAccount = {
-              annotations = {
-                "iam.gke.io/gcp-service-account" = var.argocd_secrets_sa_email
-              }
-            }
-          },
-          var.enable_argocd_oauth && var.argocd_oauth_ready ? {
-            volumes = [
-              {
-                name = "argocd-oauth-csi"
-                csi = {
-                  driver   = "secrets-store-gke.csi.k8s.io"
-                  readOnly = true
-                  volumeAttributes = {
-                    secretProviderClass = "argocd-oauth-creds"
-                  }
-                }
-              }
-            ]
-            volumeMounts = [
-              {
-                name      = "argocd-oauth-csi"
-                mountPath = "/mnt/secrets-store/oauth"
-                readOnly  = true
-              }
-            ]
-          } : {}
-        )
-      } : {},
       length(local.argocd_extra_objects) > 0 ? {
         extraObjects = local.argocd_extra_objects
       } : {},

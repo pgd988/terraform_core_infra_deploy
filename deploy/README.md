@@ -66,7 +66,7 @@ cp common.tfvars.example common.tfvars
    terraform plan
    terraform apply
    ```
-5. *(Two-step zero-state-secret ArgoCD bootstrap)*: `10-gke-addons` creates only empty Secret Manager containers (`argocd-git-ssh-key`, and optionally `argocd-oauth-client-secret`) plus the dedicated `argocd-secrets-sa` Workload Identity SA. Add secret versions out-of-band in GCP Secret Manager, set `argocd_ssh_key_ready = true` (and `argocd_oauth_ready = true` if using SSO) in `deploy/10-gke-addons/terraform.tfvars`, and re-apply `10-gke-addons` to mount them via the GKE Secret Manager CSI Driver (`SecretProviderClass`, zero secrets in Terraform state). For Kubernetes `Secret` objects expected by ArgoCD (`argocd-repo-creds`, `argocd-oauth-secret`), sync from the same GSM secrets using External Secrets Operator bound to `argocd-secrets-sa` or out-of-band outside Terraform.
+5. *(Two-step zero-state-secret ArgoCD bootstrap)*: `10-gke-addons` installs pinned **External Secrets Operator (`2.14.0`)** and creates only empty Secret Manager containers (`argocd-git-ssh-key`, and optionally `argocd-oauth-client-secret`) plus the Workload Identity binding (`argocd/argocd-external-secrets` → `argocd-secrets-sa`). Add secret versions out-of-band in GCP Secret Manager, set `argocd_ssh_key_ready = true` (and `argocd_oauth_ready = true` if using SSO) in `deploy/10-gke-addons/terraform.tfvars`, and re-apply `10-gke-addons` to reconcile the native `argocd-repo-creds` and `argocd-oauth-secret` Kubernetes Secrets directly via ESO (`external-secrets.io/v1`, zero plaintext credentials in Terraform state).
 6. Expose NGINX and ArgoCD via the Global HTTPS Load Balancer in `deploy/11-load-balancer/`:
    ```bash
    cd ../11-load-balancer

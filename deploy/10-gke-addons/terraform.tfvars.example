@@ -5,6 +5,7 @@ main_domain                = "example.com"
 enable_gke_addons          = false
 enable_gke_internals       = true
 enable_helm                = true
+enable_external_secrets    = false # Auto-enabled when enable_argocd = true
 enable_argocd              = false
 enable_kyverno             = false
 kyverno_mode               = "Audit"

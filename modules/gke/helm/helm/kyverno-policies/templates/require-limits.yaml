@@ -26,6 +26,7 @@ spec:
                 - kube-node-lease
                 - kube-public
                 - kyverno
+                - external-secrets
                 - gke-gmp-system
                 - gke-managed-system
                 - gke-managed-cim

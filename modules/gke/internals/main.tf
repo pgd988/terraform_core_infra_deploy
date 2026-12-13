@@ -125,12 +125,15 @@ resource "kubernetes_namespace_v1" "argo_rollouts_ns" {
 }
 
 # ==============================================================================
-# Zero-State-Secret ArgoCD Credential Architecture (GSM Containers + CSI + WIF)
+# Zero-State-Secret ArgoCD Credential Architecture (GSM Containers + ESO + WIF)
 #
-# Terraform provisions ONLY empty Secret Manager containers and a least-privilege
-# Workload Identity Service Account. Secret payloads are added out-of-band and
-# synced at runtime by the GKE Secret Manager CSI Driver (SecretProviderClass)
-# so private keys and OAuth client secrets NEVER enter Terraform state.
+# Terraform provisions ONLY empty Secret Manager containers, a least-privilege
+# Workload Identity GCP Service Account (`argocd-secrets-sa`), and an annotated
+# Kubernetes Service Account (`argocd-external-secrets`) inside `argocd`.
+# External Secrets Operator (installed in `modules/gke/helm`) reads secret
+# payloads added out-of-band in GSM and reconciles native Kubernetes Secrets
+# (`argocd-repo-creds` and `argocd-oauth-secret`) so private keys and OAuth
+# client secrets NEVER enter Terraform state.
 # ==============================================================================
 
 resource "google_secret_manager_secret" "argocd_ssh_key" {
@@ -159,8 +162,25 @@ resource "google_service_account" "argocd_secrets_sa" {
   count        = var.enable_argocd ? 1 : 0
   project      = var.project_id
   account_id   = "argocd-secrets-sa"
-  display_name = "ArgoCD Secret Manager CSI Service Account"
-  description  = "Least-privilege SA used by ArgoCD pods via GKE Workload Identity to mount secrets from GSM"
+  display_name = "ArgoCD External Secrets Service Account"
+  description  = "Least-privilege SA used by External Secrets Operator via GKE Workload Identity to sync ArgoCD secrets from GSM"
+}
+
+resource "kubernetes_service_account_v1" "argocd_external_secrets" {
+  count = var.enable_internals && var.enable_argocd ? 1 : 0
+
+  metadata {
+    name      = "argocd-external-secrets"
+    namespace = kubernetes_namespace_v1.argocd_ns[0].metadata[0].name
+
+    labels = {
+      managed-by = "terraform"
+    }
+
+    annotations = {
+      "iam.gke.io/gcp-service-account" = google_service_account.argocd_secrets_sa[0].email
+    }
+  }
 }
 
 resource "google_secret_manager_secret_iam_member" "argocd_ssh_key_accessor" {
@@ -180,13 +200,9 @@ resource "google_secret_manager_secret_iam_member" "argocd_oauth_secret_accessor
 }
 
 resource "google_service_account_iam_member" "argocd_workload_identity" {
-  for_each = var.enable_argocd ? toset([
-    "argocd-repo-server",
-    "argocd-server",
-    "argocd-dex-server"
-  ]) : toset([])
+  count = var.enable_argocd ? 1 : 0
 
   service_account_id = google_service_account.argocd_secrets_sa[0].name
   role               = "roles/iam.workloadIdentityUser"
-  member             = "serviceAccount:${var.project_id}.svc.id.goog[argocd/${each.key}]"
+  member             = "serviceAccount:${var.project_id}.svc.id.goog[argocd/argocd-external-secrets]"
 }

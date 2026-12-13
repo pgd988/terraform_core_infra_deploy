@@ -18,6 +18,8 @@ spec:
       labels:
         app: {{ template "ui.name" . }}
         release: {{ .Release.Name }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -27,38 +29,11 @@ spec:
         fsGroup: 101
         seccompProfile:
           type: RuntimeDefault
-      initContainers:
-        - name: init-nginx-config
-          image: busybox:1.36.1
-          imagePullPolicy: IfNotPresent
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
-          resources:
-            requests:
-              cpu: 25m
-              memory: 32Mi
-            limits:
-              cpu: 100m
-              memory: 64Mi
-          volumeMounts:
-            - name: nginx-config-src
-              mountPath: /config-src
-              readOnly: true
-            - name: nginx-config-live
-              mountPath: /config-live
-          command:
-            - /bin/sh
-            - -c
-            - |
-              echo "Initializing nginx configuration..."
-              cp /config-src/*.conf /config-live/ 2>/dev/null || true
       containers:
         - name: {{ .Chart.Name }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["nginx", "-g", "daemon off;"]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -75,21 +50,23 @@ spec:
             - containerPort: {{ .Values.service.internalPort }}
               name: {{ .Values.service.name | default "http" }}
           livenessProbe:
-            initialDelaySeconds: 15
+            initialDelaySeconds: 10
             timeoutSeconds: 5
             periodSeconds: 10
             failureThreshold: 3
-            tcpSocket:
+            httpGet:
+              path: /healthz
               port: {{ .Values.service.internalPort }}
           readinessProbe:
             initialDelaySeconds: 5
             timeoutSeconds: 5
             periodSeconds: 10
             failureThreshold: 3
-            tcpSocket:
+            httpGet:
+              path: /healthz
               port: {{ .Values.service.internalPort }}
           volumeMounts:
-            - name: nginx-config-live
+            - name: nginx-config
               mountPath: /etc/nginx/conf.d
               readOnly: true
             - name: nginx-cache
@@ -103,11 +80,9 @@ spec:
 {{ toYaml .Values.nodeSelector | indent 8 }}
     {{- end }}
       volumes:
-        - name: nginx-config-src
+        - name: nginx-config
           configMap:
             name: {{ template "ui.fullname" . }}-sites
-        - name: nginx-config-live
-          emptyDir: {}
         - name: nginx-cache
           emptyDir: {}
         - name: nginx-run

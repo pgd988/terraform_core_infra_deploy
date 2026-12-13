@@ -3,5 +3,26 @@ kind: ConfigMap
 metadata:
   name: {{ template "ui.fullname" . }}-sites
 data:
-{{ (.Files.Glob "nginx-sites/*").AsConfig | indent 2 }}
+{{- $siteFiles := .Files.Glob "nginx-sites/*.conf" }}
+{{- if $siteFiles }}
+{{ $siteFiles.AsConfig | indent 2 }}
+{{- else }}
+  default.conf: |
+    server {
+        listen {{ .Values.service.internalPort }} default_server;
+        listen [::]:{{ .Values.service.internalPort }} default_server;
+        server_name _;
+        server_tokens off;
 
+        location = /healthz {
+            access_log off;
+            default_type text/plain;
+            return 200 "ok\n";
+        }
+
+        location / {
+            default_type text/plain;
+            return 200 "default-ingress-nginx ready\n";
+        }
+    }
+{{- end }}

@@ -14,8 +14,13 @@ output "argo_rollouts_namespace" {
 }
 
 output "argocd_secrets_sa_email" {
-  description = "Least-privilege GCP Service Account email for ArgoCD Secret Manager CSI mounts."
+  description = "Least-privilege GCP Service Account email for External Secrets Operator ArgoCD sync."
   value       = var.enable_argocd ? google_service_account.argocd_secrets_sa[0].email : null
+}
+
+output "argocd_external_secrets_ksa_name" {
+  description = "Annotated Kubernetes Service Account in argocd namespace used by ESO SecretStore."
+  value       = var.enable_internals && var.enable_argocd ? kubernetes_service_account_v1.argocd_external_secrets[0].metadata[0].name : null
 }
 
 output "argocd_ssh_secret_id" {

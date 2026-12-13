@@ -15,6 +15,30 @@ variable "enable_argocd" {
   default     = false
 }
 
+variable "enable_external_secrets" {
+  description = "Install External Secrets Operator (also auto-enabled when enable_argocd = true to sync GSM credentials into K8s Secrets without storing secrets in TF state)."
+  type        = bool
+  default     = false
+}
+
+variable "external_secrets_chart_version" {
+  description = "Pinned Helm chart version for external-secrets."
+  type        = string
+  default     = "2.14.0"
+}
+
+variable "gke_cluster_name" {
+  description = "GKE cluster name used by External Secrets Operator Workload Identity SecretStore."
+  type        = string
+  default     = ""
+}
+
+variable "gke_cluster_location" {
+  description = "GKE cluster zone/region used by External Secrets Operator Workload Identity SecretStore."
+  type        = string
+  default     = ""
+}
+
 variable "app_namespace" {
   description = "Application Kubernetes namespace."
   type        = string
@@ -57,15 +81,15 @@ variable "argocd_git_repo_url" {
 }
 
 variable "argocd_ssh_key_ready" {
-  description = "Set true once the SSH private key version has been added out-of-band to Secret Manager (synced via CSI Driver, never in TF state)."
+  description = "Set true once the SSH private key version has been added out-of-band to Secret Manager (reconciled to argocd-repo-creds Secret by External Secrets Operator)."
   type        = bool
   default     = false
 }
 
-variable "argocd_secrets_sa_email" {
-  description = "Least-privilege GCP Service Account email used by ArgoCD pods via Workload Identity for Secret Manager CSI."
+variable "argocd_external_secrets_ksa_name" {
+  description = "Annotated Kubernetes Service Account in argocd namespace used by ESO SecretStore."
   type        = string
-  default     = null
+  default     = "argocd-external-secrets"
 }
 
 variable "argocd_ssh_secret_id" {
@@ -99,7 +123,7 @@ variable "enable_argocd_oauth" {
 }
 
 variable "argocd_oauth_ready" {
-  description = "Set true once the OAuth client secret version has been added out-of-band to Secret Manager (synced via CSI Driver)."
+  description = "Set true once the OAuth client secret version has been added out-of-band to Secret Manager (reconciled to argocd-oauth-secret by External Secrets Operator)."
   type        = bool
   default     = false
 }

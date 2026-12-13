@@ -5,18 +5,23 @@
 locals {
   gke_zones = length(var.neg_zones) > 0 ? var.neg_zones : [var.zone]
 
-  ssl_domains = distinct(compact(concat(
+  ssl_domains = sort(distinct(compact(concat(
     [var.main_domain],
     var.enable_argocd ? [var.argocd_domain] : [],
     var.enable_rmq_vm ? [var.rmq_admin_domain] : [],
     var.additional_ssl_domains
-  )))
+  ))))
+
+  # Deterministic domain-keyed suffix prevents GCP 409 alreadyExists deadlocks
+  # when create_before_destroy replaces the managed cert on domain list changes.
+  ssl_cert_hash   = substr(sha256(join(",", local.ssl_domains)), 0, 8)
+  ssl_cert_prefix = trimsuffix(substr(var.lb_name, 0, min(length(var.lb_name), 48)), "-")
 }
 
 resource "google_compute_managed_ssl_certificate" "default" {
   count   = var.create_lb ? 1 : 0
   project = var.project_id
-  name    = "${var.lb_name}-managed-cert"
+  name    = "${local.ssl_cert_prefix}-cert-${local.ssl_cert_hash}"
 
   managed {
     domains = local.ssl_domains

@@ -13,9 +13,12 @@ resource "google_redis_instance" "default" {
   labels                  = var.labels
 }
 
-# Empty Secret Manager container only (never write auth_string via secret_version in Terraform state).
-# If auth_enabled = true, retrieve the generated AUTH string out-of-band via `gcloud redis instances get-auth-string`
-# and populate a Secret Manager version outside Terraform.
+# Empty Secret Manager container only (never duplicate auth_string into a second
+# Terraform-managed google_secret_manager_secret_version resource).
+# Note: when auth_enabled = true, the GCP provider populates google_redis_instance.auth_string
+# in this layer's isolated remote state (terraform/state/deploy/redis), which is protected by
+# GCS UBLA, least-privilege IAM, CMEK, and zero binary tfplan uploads. Retrieve the AUTH string
+# out-of-band via `gcloud redis instances get-auth-string` and add a GSM version outside Terraform.
 resource "google_secret_manager_secret" "redis_auth" {
   count     = var.create_redis && var.auth_enabled ? 1 : 0
   secret_id = "${var.name}-auth"

@@ -10,7 +10,7 @@ variables {
   node_locations      = ["europe-west1-b", "europe-west1-c", "europe-west1-d"]
 }
 
-run "verify_zero_state_secret_argocd_architecture" {
+run "verify_zero_state_secret_argocd_eso_architecture" {
   command = plan
 
   assert {
@@ -34,18 +34,23 @@ run "verify_zero_state_secret_argocd_architecture" {
   }
 
   assert {
+    condition     = kubernetes_service_account_v1.argocd_external_secrets[0].metadata[0].name == "argocd-external-secrets"
+    error_message = "Annotated Kubernetes Service Account for External Secrets Operator must be created in argocd namespace."
+  }
+
+  assert {
     condition     = google_secret_manager_secret_iam_member.argocd_ssh_key_accessor[0].role == "roles/secretmanager.secretAccessor"
     error_message = "argocd-secrets-sa must receive resource-level secretAccessor on argocd-git-ssh-key."
   }
 
   assert {
-    condition     = length(google_service_account_iam_member.argocd_workload_identity) == 3
-    error_message = "Workload Identity bindings must be created for argocd-repo-server, argocd-server, and argocd-dex-server."
+    condition     = length(google_service_account_iam_member.argocd_workload_identity) == 1
+    error_message = "Workload Identity binding must be created for argocd/argocd-external-secrets."
   }
 
   assert {
-    condition     = google_service_account_iam_member.argocd_workload_identity["argocd-repo-server"].member == "serviceAccount:example-project-id.svc.id.goog[argocd/argocd-repo-server]"
-    error_message = "argocd-repo-server KSA must bind to argocd-secrets-sa via Workload Identity."
+    condition     = google_service_account_iam_member.argocd_workload_identity[0].member == "serviceAccount:example-project-id.svc.id.goog[argocd/argocd-external-secrets]"
+    error_message = "argocd-external-secrets KSA must bind to argocd-secrets-sa via Workload Identity."
   }
 }
 
@@ -65,5 +70,10 @@ run "verify_argocd_disabled" {
   assert {
     condition     = length(google_service_account.argocd_secrets_sa) == 0
     error_message = "argocd-secrets-sa must not be created when enable_argocd is false."
+  }
+
+  assert {
+    condition     = length(kubernetes_service_account_v1.argocd_external_secrets) == 0
+    error_message = "argocd-external-secrets KSA must not be created when enable_argocd is false."
   }
 }

@@ -88,6 +88,36 @@ variable "deletion_protection" {
   default = true
 }
 
+variable "enable_query_insights" {
+  description = "Toggle Cloud SQL Query Insights on the primary and read replica instances."
+  type        = bool
+  default     = false
+}
+
+variable "query_insights_plans_per_minute" {
+  description = "Number of query execution plans captured per minute when Query Insights is enabled (0 to 20)."
+  type        = number
+  default     = 5
+}
+
+variable "query_insights_string_length" {
+  description = "Maximum SQL query length stored in bytes by Query Insights (256 to 4500)."
+  type        = number
+  default     = 1024
+}
+
+variable "query_insights_record_application_tags" {
+  description = "Record application tags (SQLCommenter) in Query Insights when enabled."
+  type        = bool
+  default     = true
+}
+
+variable "query_insights_record_client_address" {
+  description = "Record client IP addresses in Query Insights when enabled."
+  type        = bool
+  default     = true
+}
+
 variable "database_flags" {
   type = list(object({
     name  = string

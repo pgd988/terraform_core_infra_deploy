@@ -7,7 +7,7 @@ variables {
   main_domain = "example.com"
 }
 
-run "verify_managed_ssl_certificate_domains" {
+run "verify_managed_ssl_certificate_domains_and_hashed_name" {
   command = plan
 
   variables {
@@ -22,6 +22,11 @@ run "verify_managed_ssl_certificate_domains" {
   assert {
     condition     = length(google_compute_managed_ssl_certificate.default) == 1
     error_message = "Google-managed SSL certificate must be provisioned when create_lb is true."
+  }
+
+  assert {
+    condition     = can(regex("^app-url-map-cert-[0-9a-f]{8}$", google_compute_managed_ssl_certificate.default[0].name))
+    error_message = "Managed SSL certificate name must include an 8-char hex hash suffix to prevent 409 deadlocks under create_before_destroy."
   }
 
   assert {
@@ -47,6 +52,19 @@ run "verify_managed_ssl_certificate_domains" {
   assert {
     condition     = length(google_compute_target_https_proxy.https_proxy[0].ssl_certificates) == 1
     error_message = "HTTPS proxy must attach the Google-managed SSL certificate."
+  }
+}
+
+run "verify_domain_change_rotates_certificate_name" {
+  command = plan
+
+  variables {
+    additional_ssl_domains = ["v2.example.com"]
+  }
+
+  assert {
+    condition     = google_compute_managed_ssl_certificate.default[0].name != run.verify_managed_ssl_certificate_domains_and_hashed_name.ssl_certificate_name
+    error_message = "Changing the domain set must produce a distinct managed SSL certificate name to avoid GCP 409 alreadyExists deadlocks."
   }
 }
 

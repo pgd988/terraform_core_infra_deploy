@@ -49,6 +49,14 @@ resource "google_sql_database_instance" "primary" {
       }
     }
 
+    insights_config {
+      query_insights_enabled  = var.enable_query_insights
+      query_plans_per_minute  = var.enable_query_insights ? var.query_insights_plans_per_minute : null
+      query_string_length     = var.enable_query_insights ? var.query_insights_string_length : null
+      record_application_tags = var.enable_query_insights ? var.query_insights_record_application_tags : false
+      record_client_address   = var.enable_query_insights ? var.query_insights_record_client_address : false
+    }
+
     deletion_protection_enabled = var.deletion_protection
     user_labels                 = var.labels
   }
@@ -94,6 +102,14 @@ resource "google_sql_database_instance" "replica" {
       content {
         zone = location_preference.value
       }
+    }
+
+    insights_config {
+      query_insights_enabled  = var.enable_query_insights
+      query_plans_per_minute  = var.enable_query_insights ? var.query_insights_plans_per_minute : null
+      query_string_length     = var.enable_query_insights ? var.query_insights_string_length : null
+      record_application_tags = var.enable_query_insights ? var.query_insights_record_application_tags : false
+      record_client_address   = var.enable_query_insights ? var.query_insights_record_client_address : false
     }
 
     deletion_protection_enabled = var.deletion_protection

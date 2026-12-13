@@ -117,6 +117,46 @@ variable "enable_google_ml_integration" {
   default     = false
 }
 
+variable "enable_query_insights" {
+  description = "Toggle Cloud SQL Query Insights on the primary and read replica instances."
+  type        = bool
+  default     = false
+}
+
+variable "query_insights_plans_per_minute" {
+  description = "Number of query execution plans captured per minute when Query Insights is enabled (0 to 20)."
+  type        = number
+  default     = 5
+
+  validation {
+    condition     = var.query_insights_plans_per_minute >= 0 && var.query_insights_plans_per_minute <= 20
+    error_message = "query_insights_plans_per_minute must be between 0 and 20."
+  }
+}
+
+variable "query_insights_string_length" {
+  description = "Maximum SQL query length stored in bytes by Query Insights (256 to 4500; changing requires restart)."
+  type        = number
+  default     = 1024
+
+  validation {
+    condition     = var.query_insights_string_length >= 256 && var.query_insights_string_length <= 4500
+    error_message = "query_insights_string_length must be between 256 and 4500 bytes."
+  }
+}
+
+variable "query_insights_record_application_tags" {
+  description = "Record application tags (SQLCommenter) in Query Insights when enabled."
+  type        = bool
+  default     = true
+}
+
+variable "query_insights_record_client_address" {
+  description = "Record client IP addresses in Query Insights when enabled."
+  type        = bool
+  default     = true
+}
+
 variable "enable_private_path_for_google_cloud_services" {
   description = "Allow Google Cloud services to connect over Private Services Access."
   type        = bool

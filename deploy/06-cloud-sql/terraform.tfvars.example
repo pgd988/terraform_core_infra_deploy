@@ -10,7 +10,14 @@ tier                   = "db-custom-1-3840"
 enable_ha              = false
 enable_replica         = false
 enable_pitr            = false
+enable_query_insights  = false
 deletion_protection    = true
+
+# Optional Cloud SQL Query Insights tuning (used when enable_query_insights = true)
+# query_insights_plans_per_minute        = 5
+# query_insights_string_length           = 1024
+# query_insights_record_application_tags = true
+# query_insights_record_client_address   = true
 
 # Optional IAM groups for passwordless Cloud SQL Studio & DB login
 # iam_group_ro = "db-readonly@example.com"

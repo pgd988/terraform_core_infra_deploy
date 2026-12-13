@@ -49,6 +49,18 @@ variable "enable_argocd" {
   default = false
 }
 
+variable "enable_external_secrets" {
+  description = "Install External Secrets Operator (also auto-enabled when enable_argocd = true)."
+  type        = bool
+  default     = false
+}
+
+variable "external_secrets_chart_version" {
+  description = "Pinned Helm chart version for external-secrets."
+  type        = string
+  default     = "2.14.0"
+}
+
 variable "enable_kyverno" {
   type    = bool
   default = false

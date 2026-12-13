@@ -9,6 +9,11 @@ output "argocd_namespace" {
 }
 
 output "argocd_secrets_sa_email" {
-  description = "Least-privilege GCP Service Account email used by ArgoCD pods for Secret Manager CSI."
+  description = "Least-privilege GCP Service Account email used by External Secrets Operator for ArgoCD."
   value       = module.gke_internals.argocd_secrets_sa_email
+}
+
+output "argocd_external_secrets_ksa_name" {
+  description = "Annotated Kubernetes Service Account in argocd namespace used by ESO SecretStore."
+  value       = module.gke_internals.argocd_external_secrets_ksa_name
 }
