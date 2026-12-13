@@ -3,26 +3,42 @@ kind: ClusterPolicy
 metadata:
   name: require-limits
   annotations:
-    policies.kyverno.io/title: Require Limits
+    policies.kyverno.io/title: Require Resource Requests and Limits
     policies.kyverno.io/category: Best Practices
     policies.kyverno.io/subject: Pod
     policies.kyverno.io/description: >-
-      As a best practice, each container in a Pod should have resource limits configured.
-      This policy validates that all containers have memory and cpu limits defined.
+      All containers and initContainers must define CPU and memory limits to prevent noisy-neighbor exhaustion.
 spec:
   validationFailureAction: {{ .Values.mode }}
+  background: true
   rules:
     - name: validate-limits
       match:
         any:
-        - resources:
-            kinds:
-              - Pod
+          - resources:
+              kinds:
+                - Pod
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kube-node-lease
+                - kube-public
+                - kyverno
+                - gke-gmp-system
+                - gke-managed-system
+                - gke-managed-cim
       validate:
-        message: "CPU and memory limits are required."
+        message: "CPU and memory limits are required on all containers and initContainers."
         pattern:
           spec:
             containers:
+              - resources:
+                  limits:
+                    memory: "?*"
+                    cpu: "?*"
+            =(initContainers):
               - resources:
                   limits:
                     memory: "?*"

@@ -34,6 +34,13 @@ for arg in "$@"; do
     --bootstrap-examples|-b)
       BOOTSTRAP_EXAMPLES=true
       ;;
+    -upgrade|--upgrade)
+      echo "Error: Automatic provider upgrades (-upgrade) are blocked by deploy/init.sh." >&2
+      echo "To upgrade providers deliberately, run inside the target layer:" >&2
+      echo "  terraform init -upgrade && terraform providers lock -platform=linux_amd64 -platform=darwin_arm64 -platform=darwin_amd64" >&2
+      echo "Then review and commit the updated .terraform.lock.hcl via Pull Request." >&2
+      exit 1
+      ;;
     *)
       TERRAFORM_ARGS+=("$arg")
       ;;
@@ -146,6 +153,7 @@ if [ -f "main.tf" ] && [ -f "providers.tf" ]; then
   echo " Initializing single layer: ${CURRENT_DIR} (prefix: terraform/state/deploy/${clean_current})"
   echo "=============================================================================="
   terraform init \
+    -lockfile=readonly \
     -backend-config="bucket=${STATE_BUCKET}" \
     -backend-config="prefix=terraform/state/deploy/${clean_current}" \
     -reconfigure \
@@ -164,6 +172,7 @@ else
       (
         cd "${mod_dir}"
         terraform init \
+          -lockfile=readonly \
           -backend-config="bucket=${STATE_BUCKET}" \
           -backend-config="prefix=terraform/state/deploy/${clean_name}" \
           -reconfigure \

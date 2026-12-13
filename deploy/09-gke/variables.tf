@@ -37,31 +37,6 @@ variable "gke_deletion_protection" {
   default = true
 }
 
-variable "enable_gke_internals" {
-  type    = bool
-  default = false
-}
-
-variable "enable_helm" {
-  type    = bool
-  default = false
-}
-
-variable "enable_argocd" {
-  type    = bool
-  default = false
-}
-
-variable "enable_kyverno" {
-  type    = bool
-  default = false
-}
-
-variable "kyverno_mode" {
-  type    = string
-  default = "audit"
-}
-
 variable "enable_soc2_compliance" {
   type    = bool
   default = false
@@ -87,22 +62,7 @@ variable "enable_secret_manager_csi" {
   default = true
 }
 
-variable "enable_secret_manager_rotation" {
-  type    = bool
-  default = true
-}
-
-variable "secret_manager_rotation_interval" {
-  type    = string
-  default = "3600s"
-}
-
 variable "enable_dns_control_plane" {
-  type    = bool
-  default = true
-}
-
-variable "enable_k8s_tokens_via_dns" {
   type    = bool
   default = true
 }
@@ -124,15 +84,26 @@ variable "gke_node_service_account_name" {
 }
 
 variable "node_service_account" {
-  description = "Optional explicit Service Account email override for GKE nodes."
+  description = "Optional explicit dedicated Service Account email override for GKE nodes (must not be the Default Compute Engine SA)."
   type        = string
   default     = ""
+
+  validation {
+    condition     = var.node_service_account == "" || !endswith(lower(trimspace(var.node_service_account)), "-compute@developer.gserviceaccount.com")
+    error_message = "node_service_account must not use the Default Compute Engine Service Account (*-compute@developer.gserviceaccount.com)."
+  }
 }
 
 variable "node_oauth_scopes" {
-  type = list(string)
+  description = "Least-privilege OAuth scopes assigned to GKE node VMs."
+  type        = list(string)
   default = [
-    "https://www.googleapis.com/auth/cloud-platform"
+    "https://www.googleapis.com/auth/devstorage.read_only",
+    "https://www.googleapis.com/auth/logging.write",
+    "https://www.googleapis.com/auth/monitoring",
+    "https://www.googleapis.com/auth/servicecontrol",
+    "https://www.googleapis.com/auth/service.management.readonly",
+    "https://www.googleapis.com/auth/trace.append"
   ]
 }
 
@@ -204,95 +175,4 @@ variable "gke_apps_pool_env_label" {
 variable "gke_apps_pool_location_policy" {
   type    = string
   default = "ANY"
-}
-
-variable "app_namespace" {
-  type    = string
-  default = "app-namespace"
-}
-
-variable "cluster_infra_mgmt_namespace" {
-  type    = string
-  default = "default"
-}
-
-variable "developers_group" {
-  type    = string
-  default = "developers"
-}
-
-variable "devops_group" {
-  type    = string
-  default = "devops"
-}
-
-variable "argocd_domain" {
-  type    = string
-  default = "acd.example.com"
-}
-
-variable "argocd_git_repo_url" {
-  type    = string
-  default = "git@github.com:your-org/your-gitops-repo.git"
-}
-
-variable "argocd_ssh_key_ready" {
-  type    = bool
-  default = false
-}
-
-variable "enable_argocd_oauth" {
-  type    = bool
-  default = false
-}
-
-variable "argocd_oauth_ready" {
-  type    = bool
-  default = false
-}
-
-variable "argocd_oauth_client_id" {
-  type      = string
-  default   = ""
-  sensitive = true
-}
-
-variable "argocd_admin_emails" {
-  type    = list(string)
-  default = []
-}
-
-variable "argocd_viewers_emails" {
-  type    = list(string)
-  default = []
-}
-
-variable "enable_argocd_ci_account" {
-  type    = bool
-  default = true
-}
-
-variable "argocd_ci_account_name" {
-  type    = string
-  default = "github-actions"
-}
-
-variable "enable_otel_collector" {
-  type    = bool
-  default = false
-}
-
-variable "otel_sampling_percentage" {
-  type    = number
-  default = 10
-}
-
-variable "trace_latency_threshold_ms" {
-  type    = number
-  default = 100
-}
-
-variable "enable_randomized_sampling" {
-  type    = bool
-  default = false
 }

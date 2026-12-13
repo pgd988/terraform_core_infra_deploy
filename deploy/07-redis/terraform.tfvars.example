@@ -7,5 +7,5 @@ redis_name                   = "core-redis"
 tier                         = "BASIC"
 memory_size_gb               = 1
 redis_version                = "REDIS_7_2"
-transit_encryption_mode      = "SERVER_AUTHENTICATION"
-store_auth_in_secret_manager = false
+transit_encryption_mode = "SERVER_AUTHENTICATION"
+auth_enabled            = false

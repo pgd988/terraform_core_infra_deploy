@@ -2,10 +2,10 @@
 # ==============================================================================
 # deploy/runner.sh: Multi-State Terraform Orchestrator
 #
-# Provides unified sequential execution across layers 00 through 14 in
+# Provides unified sequential execution across layers 00 through 15 in
 # topological dependency order:
-#   ./runner.sh plan   # Runs `terraform plan -out=tfplan` across enabled layers
-#   ./runner.sh apply  # Applies saved plans sequentially across enabled layers
+#   ./runner.sh plan   # Runs `terraform plan` (no persistent binary tfplan files)
+#   ./runner.sh apply  # Generates an ephemeral per-layer plan, applies, and deletes it
 #   ./runner.sh sync   # Synchronizes deploy/common.tfvars into layer tfvars
 # ==============================================================================
 
@@ -17,7 +17,7 @@ ROOT_DIR="$(cd "${DEPLOY_DIR}/.." && pwd)"
 COMMON_TFVARS="${DEPLOY_DIR}/common.tfvars"
 RAW_PLAN_LOG="${ROOT_DIR}/raw_plan.log"
 
-# Topological execution order across all 15 platform layers
+# Topological execution order across all 16 platform layers
 ORDERED_MODULES=(
   "00-project-services"
   "01-network"
@@ -29,11 +29,12 @@ ORDERED_MODULES=(
   "07-redis"
   "08-vms"
   "09-gke"
-  "10-load-balancer"
-  "11-firebase"
-  "12-storage"
-  "13-budget"
-  "14-monitoring"
+  "10-gke-addons"
+  "11-load-balancer"
+  "12-firebase"
+  "13-storage"
+  "14-budget"
+  "15-monitoring"
 )
 
 if [ -n "${TF_PLUGIN_CACHE_DIR:-}" ]; then
@@ -80,11 +81,12 @@ is_module_enabled() {
     07-redis)             var_name="enable_redis" ;;
     08-vms)               var_name="enable_vms" ;;
     09-gke)               var_name="enable_gke" ;;
-    10-load-balancer)     var_name="enable_lb" ;;
-    11-firebase)          var_name="enable_firebase" ;;
-    12-storage)           var_name="enable_storage" ;;
-    13-budget)            var_name="enable_budget" ;;
-    14-monitoring)        var_name="enable_monitoring" ;;
+    10-gke-addons)        var_name="enable_gke_addons" ;;
+    11-load-balancer)     var_name="enable_lb" ;;
+    12-firebase)          var_name="enable_firebase" ;;
+    13-storage)           var_name="enable_storage" ;;
+    14-budget)            var_name="enable_budget" ;;
+    15-monitoring)        var_name="enable_monitoring" ;;
     *)                    return 0 ;;
   esac
 
@@ -150,6 +152,7 @@ plan_all() {
       cd "${mod_dir}"
       terraform init \
         -input=false \
+        -lockfile=readonly \
         -backend-config="bucket=${bucket}" \
         -backend-config="prefix=terraform/state/deploy/${clean_name}" \
         -reconfigure
@@ -173,11 +176,13 @@ plan_all() {
     (
       cd "${mod_dir}"
       set -o pipefail
-      terraform plan -input=false -out=tfplan -detailed-exitcode 2>&1 | tee -a "${RAW_PLAN_LOG}"
+      # Never write persistent binary tfplan files (they embed serialized OAuth2 tokens & sensitive values)
+      terraform plan -input=false -detailed-exitcode 2>&1 | tee -a "${RAW_PLAN_LOG}"
       exit "${PIPESTATUS[0]}"
     )
     exit_code=$?
     set -e
+    rm -f "${mod_dir}/tfplan"
     echo "" >> "${RAW_PLAN_LOG}"
 
     if [ ${exit_code} -eq 0 ]; then
@@ -208,6 +213,8 @@ apply_all() {
     echo -e "${RED}Error: STATE_BUCKET is not set and could not be found in ${COMMON_TFVARS}${RESET}" >&2
     exit 1
   fi
+
+  sync_variables
 
   echo ""
   echo "================================================================================"
@@ -241,6 +248,7 @@ apply_all() {
       cd "${mod_dir}"
       terraform init \
         -input=false \
+        -lockfile=readonly \
         -backend-config="bucket=${bucket}" \
         -backend-config="prefix=terraform/state/deploy/${clean_name}" \
         -reconfigure
@@ -252,31 +260,20 @@ apply_all() {
       break
     fi
 
-    # GKE/Kubernetes/Helm providers serialize short-lived OAuth2 tokens into saved plans.
-    # Refresh any saved 09-gke plan older than 30 minutes (1800s) before apply.
-    if [ -f "${plan_file}" ]; then
-      local plan_mtime now plan_age
-      plan_mtime=$(stat -c %Y "${plan_file}" 2>/dev/null || stat -f %m "${plan_file}" 2>/dev/null || echo 0)
-      now=$(date +%s)
-      plan_age=$((now - plan_mtime))
-      if [ "${mod_name}" = "09-gke" ] && [ ${plan_age} -gt 1800 ]; then
-        echo -e "${YELLOW}>>> [${mod_name}] Saved tfplan is ${plan_age}s old (>30m). Regenerating fresh plan...${RESET}"
-        rm -f "${plan_file}"
-      fi
-    fi
-
-    if [ ! -f "${plan_file}" ]; then
-      echo -e "${YELLOW}>>> [${mod_name}] Generating fresh plan...${RESET}"
-      local plan_rc=0
-      (
-        cd "${mod_dir}"
-        terraform plan -input=false -out=tfplan
-      ) || plan_rc=$?
-      if [ ${plan_rc} -ne 0 ]; then
-        echo -e "${RED}>>> [${mod_name}] terraform plan FAILED (Exit Code: ${plan_rc})${RESET}" >&2
-        has_errors=1
-        break
-      fi
+    # Always generate a fresh ephemeral plan right before apply and immediately delete it
+    # afterwards so binary plan files (containing OAuth2 tokens & sensitive values) never persist.
+    rm -f "${plan_file}"
+    echo -e "${YELLOW}>>> [${mod_name}] Generating ephemeral plan...${RESET}"
+    local plan_rc=0
+    (
+      cd "${mod_dir}"
+      terraform plan -input=false -out=tfplan
+    ) || plan_rc=$?
+    if [ ${plan_rc} -ne 0 ]; then
+      rm -f "${plan_file}"
+      echo -e "${RED}>>> [${mod_name}] terraform plan FAILED (Exit Code: ${plan_rc})${RESET}" >&2
+      has_errors=1
+      break
     fi
 
     echo -e "${BOLD}>>> [${mod_name}] terraform apply tfplan...${RESET}"
@@ -287,23 +284,7 @@ apply_all() {
       terraform apply -input=false tfplan
     ) || apply_rc=$?
 
-    # Retry once with a fresh plan if 09-gke apply failed due to expired serialized token
-    if [ ${apply_rc} -ne 0 ] && [ "${mod_name}" = "09-gke" ]; then
-      echo -e "${YELLOW}>>> [${mod_name}] Retrying with a freshly generated plan...${RESET}"
-      rm -f "${plan_file}"
-      local retry_plan_rc=0
-      (
-        cd "${mod_dir}"
-        terraform plan -input=false -out=tfplan
-      ) || retry_plan_rc=$?
-      if [ ${retry_plan_rc} -eq 0 ]; then
-        apply_rc=0
-        (
-          cd "${mod_dir}"
-          terraform apply -input=false tfplan
-        ) || apply_rc=$?
-      fi
-    fi
+    rm -f "${plan_file}"
 
     if [ ${apply_rc} -ne 0 ]; then
       echo -e "${RED}>>> [${mod_name}] terraform apply FAILED (Exit Code: ${apply_rc})${RESET}" >&2

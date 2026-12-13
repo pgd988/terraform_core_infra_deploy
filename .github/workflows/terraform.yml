@@ -2,10 +2,16 @@
 # GitHub Actions CI/CD Pipeline for Multi-State GCP Terraform Platform
 #
 # Keyless 3-stage workflow powered by GCP Workload Identity Federation (OIDC):
-#   1. validate : Format check, offline terraform test suite, leak guardrails,
-#                 and Trivy secret scanning (no GCP credentials required)
-#   2. plan     : Sequential plan across enabled deploy/ layers (00-14)
+#   1. validate : Format check, lockfile-enforced root validation, TFLint,
+#                 offline terraform test suite, leak guardrails, and Trivy
+#                 secret + IaC misconfiguration scans (no GCP credentials required)
+#   2. plan     : Sequential plan across enabled deploy/ layers (00-15)
 #   3. apply    : Manual-approval deployment gate via GitHub Environments
+#
+# Security & Supply-Chain Controls:
+#   - Every third-party GitHub Action is pinned to an immutable 40-char commit SHA
+#   - Root .terraform.lock.hcl files are committed and enforced with `-lockfile=readonly` (no automatic upgrades)
+#   - Binary `tfplan` files are NEVER uploaded as CI artifacts
 #
 # Required GitHub Repository / Environment Variables for plan & apply:
 #   - GCP_WIF_PROVIDER      : projects/<NUM>/locations/global/workloadIdentityPools/<POOL>/providers/<PROVIDER>
@@ -34,29 +40,29 @@ env:
 
 jobs:
   # ============================================================================
-  # STAGE 1: Validate (Format, Unit Tests, Data-Leak Guardrails, Secret Scan)
+  # STAGE 1: Validate (Fmt, Lockfile Validate, TFLint, Unit Tests, Leak & Trivy)
   # ============================================================================
   validate:
-    name: Validate, Test & Secret Scan
+    name: Validate, Lint, Test & Security Scan
     runs-on: ubuntu-latest
     permissions:
       contents: read
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
           terraform_version: ${{ env.TF_VERSION }}
           terraform_wrapper: false
 
       - name: Cache Terraform providers
-        uses: actions/cache@v4
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ env.TF_PLUGIN_CACHE_DIR }}
-          key: terraform-plugins-${{ runner.os }}-${{ hashFiles('**/versions.tf', '**/providers.tf') }}
+          key: terraform-plugins-${{ runner.os }}-${{ hashFiles('**/versions.tf', '**/providers.tf', '**/.terraform.lock.hcl') }}
           restore-keys: |
             terraform-plugins-${{ runner.os }}-
 
@@ -67,7 +73,7 @@ jobs:
         run: bash ./scripts/check_leaks.sh
 
       - name: Run Trivy secret scanner
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
         with:
           scan-type: "fs"
           scan-ref: "."
@@ -75,13 +81,48 @@ jobs:
           exit-code: "1"
           format: "table"
 
+      - name: Run Trivy IaC misconfiguration scanner
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          scan-type: "config"
+          scan-ref: "."
+          severity: "HIGH,CRITICAL"
+          exit-code: "1"
+          format: "table"
+
+      - name: Setup TFLint
+        uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        with:
+          tflint_version: "v0.66.0"
+
+      - name: Run TFLint across bootstrap, deploy, and modules
+        run: |
+          tflint --init --config="$(pwd)/.tflint.hcl"
+          tflint --recursive --config="$(pwd)/.tflint.hcl"
+
+      - name: Validate all root modules against committed lockfiles
+        run: |
+          mkdir -p "${TF_PLUGIN_CACHE_DIR}"
+          for root in bootstrap deploy/[0-9][0-9]-* modules/org_policies; do
+            echo ">>> Validating ${root}..."
+            if [ ! -f "${root}/.terraform.lock.hcl" ]; then
+              echo "ERROR: Missing committed lockfile ${root}/.terraform.lock.hcl" >&2
+              exit 1
+            fi
+            (
+              cd "${root}"
+              terraform init -backend=false -input=false -lockfile=readonly
+              terraform validate
+            )
+          done
+
       - name: Run offline Terraform unit tests
         run: |
           mkdir -p "${TF_PLUGIN_CACHE_DIR}"
           sh ./scripts/run_tests.sh
 
   # ============================================================================
-  # STAGE 2: Unified Sequential Plan (Layers 00 through 14)
+  # STAGE 2: Unified Sequential Plan (Layers 00 through 15)
   # ============================================================================
   plan:
     name: Terraform Plan (Multi-State)
@@ -95,7 +136,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Verify required WIF variables are configured
         run: |
@@ -113,7 +154,7 @@ jobs:
           TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
 
       - name: Authenticate to GCP via Workload Identity Federation (Keyless OIDC)
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@71f986410dfbc7added4569d411d040a91dc6935 # v2.1.8
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
           service_account: ${{ vars.GITHUB_ACTIONS_WIF_SA }}
@@ -121,16 +162,16 @@ jobs:
           access_token_lifetime: "3600s"
 
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
           terraform_version: ${{ env.TF_VERSION }}
           terraform_wrapper: false
 
       - name: Cache Terraform providers
-        uses: actions/cache@v4
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ env.TF_PLUGIN_CACHE_DIR }}
-          key: terraform-plugins-${{ runner.os }}-${{ hashFiles('**/versions.tf', '**/providers.tf') }}
+          key: terraform-plugins-${{ runner.os }}-${{ hashFiles('**/versions.tf', '**/providers.tf', '**/.terraform.lock.hcl') }}
           restore-keys: |
             terraform-plugins-${{ runner.os }}-
 
@@ -146,14 +187,15 @@ jobs:
           fi
           bash ./deploy/runner.sh plan
 
-      - name: Upload consolidated plan artifacts
-        uses: actions/upload-artifact@v4
+      # Upload ONLY the sanitized human-readable plan summary log.
+      # Never upload binary `deploy/*/tfplan` files as CI artifacts: binary plan files
+      # contain serialized provider OAuth2 access tokens and sensitive resource values.
+      - name: Upload human-readable plan log (no binary tfplan artifacts)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: terraform-plans-${{ github.sha }}
-          path: |
-            raw_plan.log
-            deploy/*/tfplan
-          retention-days: 7
+          name: terraform-plan-log-${{ github.sha }}
+          path: raw_plan.log
+          retention-days: 1
           if-no-files-found: error
 
   # ============================================================================
@@ -171,16 +213,24 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Download plan artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: terraform-plans-${{ github.sha }}
-          path: .
+      - name: Verify required WIF variables are configured
+        run: |
+          for var_name in GCP_WIF_PROVIDER GITHUB_ACTIONS_WIF_SA TERRAFORM_ADMIN_SA TF_STATE_BUCKET; do
+            if [ -z "${!var_name:-}" ]; then
+              echo "ERROR: Required GitHub Actions variable '${var_name}' is not set." >&2
+              exit 1
+            fi
+          done
+        env:
+          GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+          GITHUB_ACTIONS_WIF_SA: ${{ vars.GITHUB_ACTIONS_WIF_SA }}
+          TERRAFORM_ADMIN_SA: ${{ vars.TERRAFORM_ADMIN_SA }}
+          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
 
       - name: Authenticate to GCP via Workload Identity Federation (Keyless OIDC)
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@71f986410dfbc7added4569d411d040a91dc6935 # v2.1.8
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
           service_account: ${{ vars.GITHUB_ACTIONS_WIF_SA }}
@@ -188,23 +238,29 @@ jobs:
           access_token_lifetime: "3600s"
 
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
           terraform_version: ${{ env.TF_VERSION }}
           terraform_wrapper: false
 
       - name: Cache Terraform providers
-        uses: actions/cache@v4
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ env.TF_PLUGIN_CACHE_DIR }}
-          key: terraform-plugins-${{ runner.os }}-${{ hashFiles('**/versions.tf', '**/providers.tf') }}
+          key: terraform-plugins-${{ runner.os }}-${{ hashFiles('**/versions.tf', '**/providers.tf', '**/.terraform.lock.hcl') }}
           restore-keys: |
             terraform-plugins-${{ runner.os }}-
 
-      - name: Apply saved plans sequentially across enabled layers
+      # Generate and apply a fresh ephemeral plan per layer inside the approved apply job
+      # (immediately deleted after apply) so binary plan files are never persisted or shared.
+      - name: Plan and apply sequentially across enabled layers
         env:
           STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
           GOOGLE_IMPERSONATE_SERVICE_ACCOUNT: ${{ vars.TERRAFORM_ADMIN_SA }}
         run: |
           mkdir -p "${TF_PLUGIN_CACHE_DIR}"
+          if [ ! -f deploy/common.tfvars ]; then
+            echo "ERROR: deploy/common.tfvars is missing. Populate it from deploy/common.tfvars.example (or inject via environment configuration) before running apply." >&2
+            exit 1
+          fi
           bash ./deploy/runner.sh apply

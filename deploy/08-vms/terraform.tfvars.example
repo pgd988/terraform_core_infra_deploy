@@ -4,6 +4,7 @@ zone                             = "europe-west1-b"
 state_bucket                     = "your-unique-terraform-state-bucket"
 enable_soc2_compliance           = false
 enable_default_snapshot_schedule = true
+vm_service_account_name          = "vm-workload-sa"
 enable_app_vm                    = false
 enable_db_vm                     = false
 enable_rmq_vm                    = false

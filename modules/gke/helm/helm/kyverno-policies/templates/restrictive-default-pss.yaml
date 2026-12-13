@@ -7,12 +7,14 @@ metadata:
     policies.kyverno.io/category: Pod Security
     policies.kyverno.io/severity: high
     policies.kyverno.io/subject: Pod
+    policies.kyverno.io/description: >-
+      Applies the Kubernetes Restricted Pod Security Standard to application workloads
+      while respecting the configured Kyverno validation mode (Audit or Enforce) and
+      excluding GKE/platform system namespaces.
 spec:
-  validationFailureAction: Enforce
-#  validationFailureAction: Audit
+  validationFailureAction: {{ .Values.mode }}
   background: true
-  failurePolicy: Fail
-
+  failurePolicy: Ignore
   rules:
     - name: enforce-restricted-pss
       match:
@@ -20,49 +22,25 @@ spec:
           - resources:
               kinds:
                 - Pod
-
       exclude:
         any:
-          # Core Kubernetes components
+          # Core Kubernetes & GKE-managed system namespaces
           - resources:
               namespaces:
                 - kube-system
                 - kube-node-lease
                 - kube-public
-
-          # Common CNI namespaces
+                - gke-gmp-system
+                - gke-managed-system
+                - gke-managed-cim
+                - gke-managed-filestorecsi
+          # Platform control-plane add-on namespaces
           - resources:
               namespaces:
-                - calico-system
-                - cilium-system
-                - tigera-operator
-                - kube-flannel
-                - antrea
-                - weave
-
-          # Common CSI/storage namespaces
-          - resources:
-              namespaces:
-                - longhorn-system
-                - rook-ceph
-                - openebs
-                - trident
-                - storage-system
-
-          # Service mesh namespaces
-          - resources:
-              namespaces:
-                - istio-system
-                - linkerd
-                - consul
-
-          # Monitoring / logging
-          - resources:
-              namespaces:
-                - monitoring
-                - observability
-                - logging
-
+                - kyverno
+                - argocd
+                - argo-rollouts
+                - opentelemetry
       validate:
         podSecurity:
           level: restricted

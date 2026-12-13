@@ -19,16 +19,16 @@ data "terraform_remote_state" "network" {
 module "redis" {
   source = "../../modules/cloud_redis"
 
-  create_redis                 = var.enable_redis
-  project_id                   = var.project_id
-  name                         = var.redis_name
-  region                       = var.region
-  zone                         = var.zone
-  network_id                   = local.network_id
-  tier                         = var.tier
-  memory_size_gb               = var.memory_size_gb
-  redis_version                = var.redis_version
-  transit_encryption_mode      = var.transit_encryption_mode
-  store_auth_in_secret_manager = var.store_auth_in_secret_manager
-  labels                       = local.common_labels
+  create_redis            = var.enable_redis
+  project_id              = var.project_id
+  name                    = var.redis_name
+  region                  = var.region
+  zone                    = var.zone
+  network_id              = local.network_id
+  tier                    = var.tier
+  memory_size_gb          = var.memory_size_gb
+  redis_version           = var.redis_version
+  transit_encryption_mode = var.transit_encryption_mode
+  auth_enabled            = var.auth_enabled
+  labels                  = local.common_labels
 }

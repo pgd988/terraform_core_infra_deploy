@@ -92,7 +92,7 @@ resource "helm_release" "otel_collector" {
   repository      = "https://open-telemetry.github.io/opentelemetry-helm-charts"
   chart           = "opentelemetry-collector"
   namespace       = kubernetes_namespace_v1.opentelemetry.metadata[0].name
-  version         = "0.93.1"
+  version         = var.chart_version
   cleanup_on_fail = true
 
   values = [yamlencode(local.otel_values)]

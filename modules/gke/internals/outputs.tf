@@ -13,12 +13,17 @@ output "argo_rollouts_namespace" {
   value       = var.enable_internals && var.enable_argocd ? kubernetes_namespace_v1.argo_rollouts_ns[0].metadata[0].name : null
 }
 
-output "argocd_secret_ready" {
-  description = "Whether the ArgoCD Git repository credentials Kubernetes secret was created."
-  value       = var.enable_internals && var.enable_argocd && var.argocd_ssh_key_ready
+output "argocd_secrets_sa_email" {
+  description = "Least-privilege GCP Service Account email for ArgoCD Secret Manager CSI mounts."
+  value       = var.enable_argocd ? google_service_account.argocd_secrets_sa[0].email : null
 }
 
-output "argocd_oauth_secret_ready" {
-  description = "Whether the ArgoCD OAuth client secret Kubernetes secret was created."
-  value       = var.enable_internals && var.enable_argocd && var.argocd_oauth_ready
+output "argocd_ssh_secret_id" {
+  description = "Secret Manager secret ID for the ArgoCD Git SSH private key."
+  value       = var.enable_argocd ? google_secret_manager_secret.argocd_ssh_key[0].secret_id : null
+}
+
+output "argocd_oauth_secret_id" {
+  description = "Secret Manager secret ID for the ArgoCD OAuth client secret."
+  value       = var.enable_argocd && var.enable_argocd_oauth ? google_secret_manager_secret.argocd_oauth_client_secret[0].secret_id : null
 }

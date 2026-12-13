@@ -86,26 +86,8 @@ variable "enable_secret_manager_csi" {
   default     = true
 }
 
-variable "enable_secret_manager_rotation" {
-  description = "Enable automatic rotation for mounted Secret Manager secrets."
-  type        = bool
-  default     = true
-}
-
-variable "secret_manager_rotation_interval" {
-  description = "Secret Manager CSI rotation interval (e.g., '3600s')."
-  type        = string
-  default     = "3600s"
-}
-
 variable "enable_dns_control_plane" {
   description = "Enable DNS-based control plane access."
-  type        = bool
-  default     = true
-}
-
-variable "enable_k8s_tokens_via_dns" {
-  description = "Allow Kubernetes bearer tokens over the DNS control plane endpoint."
   type        = bool
   default     = true
 }
@@ -209,15 +191,25 @@ variable "enable_confidential_nodes" {
 }
 
 variable "node_service_account" {
-  description = "Least-privilege Service Account email assigned to GKE node VMs."
+  description = "Dedicated least-privilege Service Account email assigned to GKE node VMs (required; Default Compute Engine SA is prohibited)."
   type        = string
-  default     = ""
+  nullable    = false
+
+  validation {
+    condition     = trimspace(var.node_service_account) != "" && !endswith(lower(trimspace(var.node_service_account)), "-compute@developer.gserviceaccount.com")
+    error_message = "node_service_account must be a non-empty dedicated Service Account email and must not use the Default Compute Engine Service Account (*-compute@developer.gserviceaccount.com)."
+  }
 }
 
 variable "node_oauth_scopes" {
-  description = "OAuth scopes assigned to GKE node VMs."
+  description = "Least-privilege OAuth scopes assigned to GKE node VMs."
   type        = list(string)
   default = [
-    "https://www.googleapis.com/auth/cloud-platform"
+    "https://www.googleapis.com/auth/devstorage.read_only",
+    "https://www.googleapis.com/auth/logging.write",
+    "https://www.googleapis.com/auth/monitoring",
+    "https://www.googleapis.com/auth/servicecontrol",
+    "https://www.googleapis.com/auth/service.management.readonly",
+    "https://www.googleapis.com/auth/trace.append"
   ]
 }

@@ -24,17 +24,17 @@ This directory contains **stateless, reusable Terraform building blocks** consum
 | [logging/](./logging/) | `deploy/04-logging/` | Hardened `_Default` Cloud Logging bucket retention + default & custom cost-saving exclusions |
 | [iam/](./iam/) | `deploy/05-iam/` | Declarative Service Accounts, additive project IAM roles, GKE Workload Identity bindings, custom role template |
 | [cloud_sql_postgresql/](./cloud_sql_postgresql/) | `deploy/06-cloud-sql/` | Private-IP PostgreSQL, HA, read replica, backups/PITR, CMEK, passwordless IAM group & SA database users |
-| [cloud_redis/](./cloud_redis/) | `deploy/07-redis/` | Managed Memorystore Redis with configurable tier, TLS (`SERVER_AUTHENTICATION`), and AUTH |
-| [compute_vm/](./compute_vm/) | `deploy/08-vms/` | Hardened GCE VMs (`deletion_protection`, OS Login, CMEK, Confidential Compute, dedicated SA, unmanaged IG, disk snapshots) |
-| [gke/cluster/](./gke/cluster/) | `deploy/09-gke/` | GKE cluster (Dataplane V2 + Hubble, Workload Identity, Secret Manager CSI + rotation, DNS CP, Cost Allocation, multi-zone pools) |
-| [gke/internals/](./gke/internals/) | `deploy/09-gke/` | `kubernetes_*_v1` namespaces/services, multi-zone standalone NEG annotations, ArgoCD GSM secret sync |
-| [gke/helm/](./gke/helm/) | `deploy/09-gke/` | Helm releases for **default-ingress-nginx**, **cluster-infra-mgmt** (RBAC/NetPol), **ArgoCD** (+ Dex OIDC & CI account), **Argo Rollouts**, and **OpenTelemetry Collector** (`gke/helm/otel-collector/`) |
-| [gke/kyverno/](./gke/kyverno/) | `deploy/09-gke/` | Kyverno policy engine + local Pod Security Standards & image-hygiene policies (`gke/helm/helm/kyverno-policies/`) |
-| [load_balancer/](./load_balancer/) | `deploy/10-load-balancer/` | Global Classic HTTPS Load Balancer, self-signed template TLS cert, `USE_SERVING_PORT` health check, multi-zone NEG & host routing |
-| [firebase/](./firebase/) | `deploy/11-firebase/` | Generic Firebase project, template Android/Apple apps, App Check, Test Lab bucket, default-deny `rules/firestore.rules` |
-| [cloud_storage/](./cloud_storage/) | `deploy/12-storage/` | Hardened GCS buckets (UBLA, enforced PAP, versioning, 7-day soft delete, CMEK, lifecycle, CORS, additive IAM) |
-| [budget/](./budget/) | `deploy/13-budget/` | Project-wide and service-scoped GCP billing budgets with forecasted spend alerts |
-| [monitoring/](./monitoring/) | `deploy/14-monitoring/` | Email/Slack notification channels + templates for alerts, SLOs, custom metrics, and dashboards |
+| [cloud_redis/](./cloud_redis/) | `deploy/07-redis/` | Managed Memorystore Redis with private VPC + TLS (`SERVER_AUTHENTICATION`), `auth_enabled = false` default (empty GSM container only if enabled; zero secret versions in state) |
+| [compute_vm/](./compute_vm/) | `deploy/08-vms/` | Hardened GCE VMs (`deletion_protection`, OS Login, CMEK, Confidential Compute, mandatory least-privilege SA blocking Default Compute SA, minimal OAuth scopes, unmanaged IG, disk snapshots) |
+| [gke/cluster/](./gke/cluster/) | `deploy/09-gke/` | GKE cluster (Dataplane V2 + Hubble, mandatory least-privilege node SA blocking Default Compute SA, minimal node OAuth scopes, Workload Identity, Secret Manager CSI, DNS CP, Cost Allocation, multi-zone pools) |
+| [gke/internals/](./gke/internals/) | `deploy/10-gke-addons/` | `kubernetes_*_v1` namespaces/services, multi-zone standalone NEG annotations, empty GSM secret containers + least-privilege `argocd-secrets-sa` Workload Identity (zero secrets in state) |
+| [gke/helm/](./gke/helm/) | `deploy/10-gke-addons/` | Helm releases for **default-ingress-nginx** (non-root Restricted-PSS), **cluster-infra-mgmt** (read-only RBAC & scoped NetPol), pinned **ArgoCD** (`7.9.1`, GKE GSM CSI + Dex OIDC & CI account), pinned **Argo Rollouts** (`2.43.12`), and pinned **OpenTelemetry Collector** (`0.93.1`, `gke/helm/otel-collector/`) |
+| [gke/kyverno/](./gke/kyverno/) | `deploy/10-gke-addons/` | Pinned Kyverno (`3.9.2`) policy engine + Pod Security Standards & image-hygiene policies (`gke/helm/helm/kyverno-policies/`, `Audit` default / `Enforce` opt-in with system exclusions) |
+| [load_balancer/](./load_balancer/) | `deploy/11-load-balancer/` | Global Classic HTTPS Load Balancer with Google-managed SSL certificate (zero TLS private keys in state), `USE_SERVING_PORT` health check, multi-zone NEG & host routing |
+| [firebase/](./firebase/) | `deploy/12-firebase/` | Generic Firebase project, template Android/Apple apps, App Check, Test Lab bucket, default-deny `rules/firestore.rules` |
+| [cloud_storage/](./cloud_storage/) | `deploy/13-storage/` | Hardened GCS buckets (UBLA, enforced PAP, versioning, 7-day soft delete, CMEK, lifecycle, CORS, additive IAM) |
+| [budget/](./budget/) | `deploy/14-budget/` | Project-wide and service-scoped GCP billing budgets with forecasted spend alerts |
+| [monitoring/](./monitoring/) | `deploy/15-monitoring/` | Email/Slack notification channels + templates for alerts, SLOs, custom metrics, and dashboards |
 
 ---
 

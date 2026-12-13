@@ -32,6 +32,24 @@ variable "argo_rollouts_namespace" {
   default     = "argo-rollouts"
 }
 
+variable "argocd_chart_version" {
+  description = "Pinned Helm chart version for argo-cd."
+  type        = string
+  default     = "7.9.1"
+}
+
+variable "argo_rollouts_chart_version" {
+  description = "Pinned Helm chart version for argo-rollouts."
+  type        = string
+  default     = "2.43.12"
+}
+
+variable "otel_collector_chart_version" {
+  description = "Pinned Helm chart version for opentelemetry-collector."
+  type        = string
+  default     = "0.93.1"
+}
+
 variable "argocd_git_repo_url" {
   description = "Git repository URL for ArgoCD root App-of-Apps bootstrap."
   type        = string
@@ -39,9 +57,27 @@ variable "argocd_git_repo_url" {
 }
 
 variable "argocd_ssh_key_ready" {
-  description = "Whether the ArgoCD SSH key secret is ready in Secret Manager."
+  description = "Set true once the SSH private key version has been added out-of-band to Secret Manager (synced via CSI Driver, never in TF state)."
   type        = bool
   default     = false
+}
+
+variable "argocd_secrets_sa_email" {
+  description = "Least-privilege GCP Service Account email used by ArgoCD pods via Workload Identity for Secret Manager CSI."
+  type        = string
+  default     = null
+}
+
+variable "argocd_ssh_secret_id" {
+  description = "Secret Manager secret ID storing the ArgoCD Git SSH private key."
+  type        = string
+  default     = "argocd-git-ssh-key"
+}
+
+variable "argocd_oauth_secret_id" {
+  description = "Secret Manager secret ID storing the ArgoCD OAuth client secret."
+  type        = string
+  default     = "argocd-oauth-client-secret"
 }
 
 variable "main_domain" {
@@ -58,6 +94,12 @@ variable "argocd_domain" {
 
 variable "enable_argocd_oauth" {
   description = "Enable Google OIDC authentication via Dex on ArgoCD."
+  type        = bool
+  default     = false
+}
+
+variable "argocd_oauth_ready" {
+  description = "Set true once the OAuth client secret version has been added out-of-band to Secret Manager (synced via CSI Driver)."
   type        = bool
   default     = false
 }
@@ -142,7 +184,7 @@ variable "trace_latency_threshold_ms" {
 }
 
 variable "enable_randomized_sampling" {
-  description = "Enable probabilistic sampling of healthy low-latency traces in addition to errors/high-latency."
+  description = "Enable probabilistic trace sampling in addition to error and high-latency policies."
   type        = bool
   default     = false
 }

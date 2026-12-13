@@ -131,13 +131,22 @@ variable "instance_group_named_ports" {
 }
 
 variable "service_account_email" {
-  description = "Optional dedicated least-privilege Service Account email attached to the VM."
+  description = "Dedicated least-privilege Service Account email attached to the VM (required; Default Compute Engine SA is prohibited)."
   type        = string
-  default     = null
+  nullable    = false
+
+  validation {
+    condition     = trimspace(var.service_account_email) != "" && !endswith(lower(trimspace(var.service_account_email)), "-compute@developer.gserviceaccount.com")
+    error_message = "service_account_email must be a non-empty dedicated Service Account email and must not use the Default Compute Engine Service Account (*-compute@developer.gserviceaccount.com)."
+  }
 }
 
 variable "service_account_scopes" {
-  description = "OAuth scopes for the attached VM Service Account."
+  description = "Least-privilege OAuth scopes for the attached VM Service Account."
   type        = list(string)
-  default     = ["https://www.googleapis.com/auth/cloud-platform"]
+  default = [
+    "https://www.googleapis.com/auth/logging.write",
+    "https://www.googleapis.com/auth/monitoring.write",
+    "https://www.googleapis.com/auth/devstorage.read_only"
+  ]
 }

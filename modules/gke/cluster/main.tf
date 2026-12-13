@@ -34,7 +34,8 @@ resource "google_container_cluster" "primary" {
   }
 
   node_config {
-    service_account = var.node_service_account != "" ? var.node_service_account : null
+    service_account = var.node_service_account
+    oauth_scopes    = var.node_oauth_scopes
     machine_type    = var.enable_confidential_nodes ? "n2d-standard-2" : var.default_pool_machine_type
     disk_size_gb    = var.default_pool_disk_size
     tags            = ["gke-node"]
@@ -65,14 +66,6 @@ resource "google_container_cluster" "primary" {
     for_each = var.enable_secret_manager_csi ? [1] : []
     content {
       enabled = true
-
-      dynamic "rotation_config" {
-        for_each = var.enable_secret_manager_rotation ? [1] : []
-        content {
-          enabled           = true
-          rotation_interval = var.secret_manager_rotation_interval
-        }
-      }
     }
   }
 
@@ -80,8 +73,7 @@ resource "google_container_cluster" "primary" {
     for_each = var.enable_dns_control_plane ? [1] : []
     content {
       dns_endpoint_config {
-        allow_external_traffic    = var.dns_endpoint_allow_external_traffic
-        enable_k8s_tokens_via_dns = var.enable_k8s_tokens_via_dns
+        allow_external_traffic = var.dns_endpoint_allow_external_traffic
       }
     }
   }
@@ -117,7 +109,7 @@ resource "google_container_node_pool" "default_pool" {
   }
 
   node_config {
-    service_account   = var.node_service_account != "" ? var.node_service_account : null
+    service_account   = var.node_service_account
     spot              = var.default_pool_spot
     machine_type      = var.default_pool_machine_type
     disk_size_gb      = var.default_pool_disk_size
@@ -170,7 +162,7 @@ resource "google_container_node_pool" "apps_pool" {
   }
 
   node_config {
-    service_account   = var.node_service_account != "" ? var.node_service_account : null
+    service_account   = var.node_service_account
     spot              = true
     machine_type      = var.apps_pool_machine_type
     disk_size_gb      = var.apps_pool_disk_size

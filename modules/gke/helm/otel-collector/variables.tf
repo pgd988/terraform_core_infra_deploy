@@ -3,6 +3,12 @@ variable "project_id" {
   type        = string
 }
 
+variable "chart_version" {
+  description = "Pinned Helm chart version for opentelemetry-collector."
+  type        = string
+  default     = "0.93.1"
+}
+
 variable "otel_sampling_percentage" {
   description = "Probabilistic sampling percentage for healthy traces."
   type        = number

@@ -7,25 +7,55 @@ metadata:
     policies.kyverno.io/category: Pod Security Standards (Restricted)
     policies.kyverno.io/subject: Pod
     policies.kyverno.io/description: >-
-      Containers must be required to run as non-root users.
+      All containers (including initContainers and ephemeralContainers) must explicitly
+      enforce runAsNonRoot: true either at the Pod level or on every container.
 spec:
   validationFailureAction: {{ .Values.mode }}
+  background: true
   rules:
-    - name: run-as-non-root
+    - name: require-run-as-non-root
       match:
         any:
-        - resources:
-            kinds:
-              - Pod
+          - resources:
+              kinds:
+                - Pod
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kube-node-lease
+                - kube-public
+                - kyverno
+                - gke-gmp-system
+                - gke-managed-system
+                - gke-managed-cim
+                - gke-managed-filestorecsi
       validate:
-        message: "Running as root is not allowed. Set runAsNonRoot to true."
-        pattern:
-          spec:
-            =(securityContext):
-              =(runAsNonRoot): true
-            =(containers):
-              - =(securityContext):
-                  =(runAsNonRoot): true
-            =(initContainers):
-              - =(securityContext):
-                  =(runAsNonRoot): true
+        message: >-
+          Running as root is disallowed. Set spec.securityContext.runAsNonRoot: true
+          (with no container overriding it to false) or set securityContext.runAsNonRoot: true
+          on every container, initContainer, and ephemeralContainer.
+        anyPattern:
+          - spec:
+              securityContext:
+                runAsNonRoot: true
+              containers:
+                - =(securityContext):
+                    =(runAsNonRoot): true
+              =(initContainers):
+                - =(securityContext):
+                    =(runAsNonRoot): true
+              =(ephemeralContainers):
+                - =(securityContext):
+                    =(runAsNonRoot): true
+          - spec:
+              containers:
+                - securityContext:
+                    runAsNonRoot: true
+              =(initContainers):
+                - securityContext:
+                    runAsNonRoot: true
+              =(ephemeralContainers):
+                - securityContext:
+                    runAsNonRoot: true

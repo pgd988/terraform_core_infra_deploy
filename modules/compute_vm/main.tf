@@ -63,12 +63,9 @@ resource "google_compute_instance" "vm" {
     }
   }
 
-  dynamic "service_account" {
-    for_each = var.service_account_email != null && var.service_account_email != "" ? [1] : []
-    content {
-      email  = var.service_account_email
-      scopes = var.service_account_scopes
-    }
+  service_account {
+    email  = var.service_account_email
+    scopes = var.service_account_scopes
   }
 }
 

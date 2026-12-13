@@ -1,6 +1,7 @@
-# RBAC: "devops" group — cluster-wide access to all namespaces, NO access to secrets
+# RBAC: "devops" group — cluster-wide READ-ONLY operational visibility, NO secrets or workload mutations.
+# All cluster mutations (deployments, pods, exec, RBAC) must flow declaratively through Terraform
+# or ArgoCD GitOps to prevent secret exfiltration via pod creation / pods/exec privilege escalation.
 ---
-# ClusterRole: grants access to all resources EXCEPT secrets
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -11,12 +12,11 @@ metadata:
     release: {{ .Release.Name }}
     managed-by: {{ .Release.Service }}
 rules:
-  # Core API group — all resources except secrets
+  # Core API group — strictly read-only, excluding secrets, pods/exec, pods/attach, pods/portforward
   - apiGroups: [""]
     resources:
       - pods
       - pods/log
-      - pods/exec
       - services
       - endpoints
       - configmaps
@@ -26,35 +26,38 @@ rules:
       - nodes
       - events
       - serviceaccounts
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  # Apps API group
+    verbs: ["get", "list", "watch"]
+  # Apps API group — read-only
   - apiGroups: ["apps"]
-    resources: ["*"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  # Batch API group (jobs, cronjobs)
+    resources: ["deployments", "daemonsets", "replicasets", "statefulsets"]
+    verbs: ["get", "list", "watch"]
+  # Batch API group — read-only
   - apiGroups: ["batch"]
-    resources: ["*"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  # Networking
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get", "list", "watch"]
+  # Networking — read-only
   - apiGroups: ["networking.k8s.io"]
-    resources: ["*"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  # Autoscaling
+    resources: ["ingresses", "networkpolicies", "ingressclasses"]
+    verbs: ["get", "list", "watch"]
+  # Autoscaling — read-only
   - apiGroups: ["autoscaling"]
-    resources: ["*"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  # RBAC (read-only — so devops can inspect but not escalate)
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["get", "list", "watch"]
+  # RBAC — read-only inspection
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["roles", "rolebindings", "clusterroles", "clusterrolebindings"]
     verbs: ["get", "list", "watch"]
-  # Storage
+  # Storage — read-only
   - apiGroups: ["storage.k8s.io"]
-    resources: ["*"]
+    resources: ["storageclasses", "csidrivers", "csinodes", "volumeattachments"]
     verbs: ["get", "list", "watch"]
-  # Policy
+  # Policy & Kyverno reports — read-only
   - apiGroups: ["policy"]
     resources: ["poddisruptionbudgets"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["wgpolicyk8s.io", "kyverno.io"]
+    resources: ["policyreports", "clusterpolicyreports", "clusterpolicies", "policies"]
+    verbs: ["get", "list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

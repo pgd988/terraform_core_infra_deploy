@@ -7,32 +7,63 @@ metadata:
     policies.kyverno.io/category: Best Practices
     policies.kyverno.io/subject: Pod
     policies.kyverno.io/description: >-
-      The ':latest' tag is mutable and can lead to unexpected errors if the
-      image changes. This policy validates that the image specifies a tag and that it is not called `latest`.
+      Container images across containers, initContainers, and ephemeralContainers
+      must specify an immutable tag or digest and must not use ':latest'.
 spec:
   validationFailureAction: {{ .Values.mode }}
+  background: true
   rules:
-    - name: require-image-tag
+    - name: require-image-tag-or-digest
       match:
         any:
-        - resources:
-            kinds:
-              - Pod
+          - resources:
+              kinds:
+                - Pod
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kube-node-lease
+                - kube-public
+                - kyverno
+                - gke-gmp-system
+                - gke-managed-system
+                - gke-managed-cim
       validate:
-        message: "An image tag is required, and cannot be 'latest'."
+        message: "An explicit image tag or digest is required on all containers."
         pattern:
           spec:
             containers:
-              - image: "*:?*"
-    - name: validate-image-tag
+              - image: "*:?* | *@sha256:?*"
+            =(initContainers):
+              - image: "*:?* | *@sha256:?*"
+            =(ephemeralContainers):
+              - image: "*:?* | *@sha256:?*"
+    - name: disallow-latest-image-tag
       match:
         any:
-        - resources:
-            kinds:
-              - Pod
+          - resources:
+              kinds:
+                - Pod
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kube-node-lease
+                - kube-public
+                - kyverno
+                - gke-gmp-system
+                - gke-managed-system
+                - gke-managed-cim
       validate:
-        message: "Using the 'latest' image tag is not allowed."
+        message: "Using the mutable ':latest' image tag is not allowed."
         pattern:
           spec:
             containers:
+              - image: "!*:latest"
+            =(initContainers):
+              - image: "!*:latest"
+            =(ephemeralContainers):
               - image: "!*:latest"

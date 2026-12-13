@@ -53,9 +53,9 @@ variable "redis_version" {
 }
 
 variable "auth_enabled" {
-  description = "Enable Redis AUTH authentication."
+  description = "Enable Memorystore Redis AUTH (defaults to false to avoid storing auth_string in Terraform state; relies on private VPC + TLS)."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "transit_encryption_mode" {
@@ -67,12 +67,6 @@ variable "transit_encryption_mode" {
     condition     = contains(["SERVER_AUTHENTICATION", "DISABLED"], var.transit_encryption_mode)
     error_message = "transit_encryption_mode must be SERVER_AUTHENTICATION or DISABLED."
   }
-}
-
-variable "store_auth_in_secret_manager" {
-  description = "Store the generated Redis auth string in Secret Manager (note: value is present in Terraform state when true)."
-  type        = bool
-  default     = false
 }
 
 variable "labels" {

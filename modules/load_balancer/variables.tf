@@ -10,15 +10,21 @@ variable "create_lb" {
 }
 
 variable "lb_name" {
-  description = "Name for the Load Balancer URL Map."
+  description = "Name for the Load Balancer URL Map and Google-managed SSL certificate prefix."
   type        = string
   default     = "app-url-map"
 }
 
 variable "main_domain" {
-  description = "Primary domain for the self-signed template TLS certificate CN."
+  description = "Primary domain covered by the Google-managed SSL certificate."
   type        = string
   default     = "example.com"
+}
+
+variable "additional_ssl_domains" {
+  description = "Optional extra hostnames to include in the Google-managed SSL certificate."
+  type        = list(string)
+  default     = []
 }
 
 variable "zone" {
@@ -48,12 +54,6 @@ variable "argocd_domain" {
   description = "Hostname routed to ArgoCD."
   type        = string
   default     = "acd.example.com"
-}
-
-variable "lb_cert_trigger" {
-  description = "Change this string to rotate the self-signed template SSL certificate."
-  type        = string
-  default     = "1"
 }
 
 variable "enable_rmq_vm" {

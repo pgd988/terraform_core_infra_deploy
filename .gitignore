@@ -33,7 +33,11 @@ raw_plan.log
 terraform.rc
 .terraform-plugin-cache/
 .terraform.d/
-*.lock.hcl
+
+# Commit .terraform.lock.hcl in root modules (bootstrap/, deploy/*/, modules/org_policies/)
+# for deterministic builds & supply-chain hash verification; ignore child module test locks.
+modules/**/.terraform.lock.hcl
+!modules/org_policies/.terraform.lock.hcl
 
 # Ignore local credentials and key files
 *.pem

@@ -19,9 +19,9 @@ This configuration solves the Terraform remote-state chicken-and-egg problem and
    cd bootstrap
    cp terraform.tfvars.example terraform.tfvars
    ```
-2. Ensure the `backend "gcs"` block in `backend.tf` is commented out, then apply with local state:
+2. Ensure the `backend "gcs"` block in `backend.tf` is commented out, then apply with local state (enforcing the committed `.terraform.lock.hcl` with `-lockfile=readonly` and no automatic upgrades):
    ```bash
-   terraform init
+   terraform init -lockfile=readonly
    terraform apply
    ```
 3. Record the Terraform outputs and configure them as **GitHub Repository / Environment Variables** (no static JSON keys needed):
@@ -31,5 +31,5 @@ This configuration solves the Terraform remote-state chicken-and-egg problem and
    - `TF_STATE_BUCKET` ← `state_bucket_name`
 4. Uncomment `backend "gcs"` in `backend.tf` and migrate local state into GCS:
    ```bash
-   terraform init -migrate-state -backend-config="bucket=YOUR_STATE_BUCKET_NAME"
+   terraform init -lockfile=readonly -migrate-state -backend-config="bucket=YOUR_STATE_BUCKET_NAME"
    ```

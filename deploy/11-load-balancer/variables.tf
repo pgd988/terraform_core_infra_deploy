@@ -13,7 +13,7 @@ variable "zone" {
 }
 
 variable "neg_zones" {
-  description = "Zones for multi-zone standalone GKE NEGs (defaults to 09-gke node_locations if empty)."
+  description = "Zones for multi-zone standalone GKE NEGs."
   type        = list(string)
   default     = ["europe-west1-b", "europe-west1-c", "europe-west1-d"]
 }
@@ -25,6 +25,12 @@ variable "state_bucket" {
 variable "main_domain" {
   type    = string
   default = "example.com"
+}
+
+variable "additional_ssl_domains" {
+  description = "Optional additional hostnames covered by the Google-managed SSL certificate."
+  type        = list(string)
+  default     = []
 }
 
 variable "lb_name" {
@@ -50,11 +56,6 @@ variable "enable_argocd" {
 variable "argocd_domain" {
   type    = string
   default = "acd.example.com"
-}
-
-variable "lb_cert_trigger" {
-  type    = string
-  default = "1"
 }
 
 variable "enable_rmq_vm" {

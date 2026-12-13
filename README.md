@@ -20,7 +20,7 @@ This repository separates **reusable infrastructure definitions** (`./modules`) 
       ▼  synced by ./deploy/init.sh & ./deploy/runner.sh
   ./deploy/<NN-layer>/                 Runnable Terraform roots (each has its OWN GCS state file)
       ├── backend.tf                   Remote GCS state: terraform/state/deploy/<layer>
-      ├── providers.tf                 GCP / Kubernetes / Helm / TLS providers
+      ├── providers.tf                 Bounded providers (~> 6.15, ~> 2.23, ~> 2.11) + committed .terraform.lock.hcl
       ├── terraform.tfvars             Layer-specific config (copied from terraform.tfvars.example)
       ├── main.tf  ──────────────────► calls ../../modules/<module>  (+ reads upstream remote state)
       └── outputs.tf                   Exports IDs consumed by downstream ./deploy/ layers
@@ -33,8 +33,8 @@ This repository separates **reusable infrastructure definitions** (`./modules`) 
 
 **Key Rules of Thumb:**
 1. **Run Terraform only inside `./bootstrap/` or `./deploy/<NN-layer>/`** (never directly inside `./modules/`).
-2. **`./modules/` defines capabilities; `./deploy/` decides what gets deployed and how layers connect.** For example, `modules/gke/` contains the reusable GKE cluster, internals, Helm (`default-ingress-nginx`, `argocd`, `argo-rollouts`, `cluster-infra-mgmt`, `otel-collector`), and `kyverno` modules, while `deploy/09-gke/` instantiates them together, passes your VPC/IAM/KMS remote-state outputs, and controls each add-on via feature flags in `deploy/09-gke/terraform.tfvars`.
-3. **Cross-layer wiring happens in `./deploy/` via `terraform_remote_state`** — downstream layers (like `09-gke` or `10-load-balancer`) read outputs from upstream states (`01-network`, `02-security`, `05-iam`, `08-vms`) without coupling everything into one monolithic state file.
+2. **`./modules/` defines capabilities; `./deploy/` decides what gets deployed and how layers connect.** For example, `modules/gke/` contains the reusable GKE cluster, internals, Helm (`default-ingress-nginx`, `argocd`, `argo-rollouts`, `cluster-infra-mgmt`, `otel-collector`), and `kyverno` modules, while `deploy/09-gke/` provisions the cluster control plane & node pools (GCP provider only) and `deploy/10-gke-addons/` deploys the in-cluster workloads by reading cluster credentials from `09-gke` remote state — eliminating Terraform's provider-in-same-state anti-pattern.
+3. **Cross-layer wiring happens in `./deploy/` via `terraform_remote_state`** — downstream layers (like `09-gke`, `10-gke-addons`, or `11-load-balancer`) read outputs from upstream states (`01-network`, `02-security`, `05-iam`, `08-vms`, `09-gke`) without coupling everything into one monolithic state file.
 
 For deeper guides inside each directory, see [deploy/README.md](./deploy/README.md) and [modules/README.md](./modules/README.md).
 
@@ -42,7 +42,7 @@ For deeper guides inside each directory, see [deploy/README.md](./deploy/README.
 
 ## Complete Layer-to-Module Mapping
 
-Layers `00` through `14` are numbered in exact topological dependency order:
+Layers `00` through `15` are numbered in exact topological dependency order:
 
 | Deploy Layer (`./deploy/`) | Remote State Prefix | Modules Called (`./modules/`) | Consumes Remote State From | Key Features & Toggles |
 | :--- | :--- | :--- | :--- | :--- |
@@ -52,34 +52,35 @@ Layers `00` through `14` are numbered in exact topological dependency order:
 | **[02-security](./deploy/02-security/)** | `.../deploy/security` | `modules/soc2_compliance`, `modules/kms`, `modules/secret_manager`, `modules/vpc_service_controls` | — | Cloud Audit Logging, 90-day rotating CMEK keys, empty Secret Manager containers, optional VPC-SC perimeter |
 | **[03-artifact-registry](./deploy/03-artifact-registry/)** | `.../deploy/artifact-registry` | `modules/artifact_registry` | `02-security` *(if SOC2)* | Docker registry, vulnerability scanning, immutable tags, version cleanup policy |
 | **[04-logging](./deploy/04-logging/)** | `.../deploy/logging` | `modules/logging` | — | Managed `_Default` log bucket retention + cost-saving exclusions |
-| **[05-iam](./deploy/05-iam/)** | `.../deploy/iam` | `modules/iam` | — | Least-privilege Service Accounts (`gke-node-sa`, app SAs), GKE Workload Identity bindings, custom role template |
+| **[05-iam](./deploy/05-iam/)** | `.../deploy/iam` | `modules/iam` | — | Least-privilege Service Accounts (`gke-node-sa`, `vm-workload-sa`, app SAs), GKE Workload Identity bindings, custom role template |
 | **[06-cloud-sql](./deploy/06-cloud-sql/)** | `.../deploy/cloud-sql` | `modules/cloud_sql_postgresql` | `01-network`, `02-security` | Private-IP PostgreSQL, HA, read replica, PITR, CMEK, passwordless IAM group & SA auth (`enable_postgres`) |
-| **[07-redis](./deploy/07-redis/)** | `.../deploy/redis` | `modules/cloud_redis` | `01-network` | Managed Memorystore Redis with TLS (`SERVER_AUTHENTICATION`) & AUTH (`enable_redis`) |
-| **[08-vms](./deploy/08-vms/)** | `.../deploy/vms` | `modules/compute_vm` | `01-network`, `02-security` | App, DB, RabbitMQ (+ unmanaged IG), Redis, Monitoring VMs, IAP SSH, OS Login, daily disk snapshot schedules |
-| **[09-gke](./deploy/09-gke/)** | `.../deploy/gke` | `modules/gke/cluster`, `modules/gke/internals`, `modules/gke/helm` *(+ `otel-collector`)*, `modules/gke/kyverno` | `01-network`, `02-security`, `05-iam` | GKE Dataplane V2, Secret Manager CSI, DNS CP, Cost Allocation, **Default NGINX Ingress**, **ArgoCD + Rollouts**, **Cluster RBAC/NetPol**, **OpenTelemetry Collector**, **Kyverno** |
-| **[10-load-balancer](./deploy/10-load-balancer/)** | `.../deploy/load-balancer` | `modules/load_balancer` | `08-vms` *(if RMQ)* | Global Classic HTTPS LB, multi-zone GKE NEG backends (NGINX, ArgoCD), RabbitMQ UI routing (`enable_lb`) |
-| **[11-firebase](./deploy/11-firebase/)** | `.../deploy/firebase` | `modules/firebase` | — | Generic Firebase project, template Android/Apple apps, App Check, Test Lab bucket, default-deny `firestore.rules` |
-| **[12-storage](./deploy/12-storage/)** | `.../deploy/storage` | `modules/cloud_storage` | `02-security` *(if SOC2)* | Hardened GCS buckets (UBLA, enforced PAP, versioning, 7-day soft delete, lifecycle, additive IAM) |
-| **[13-budget](./deploy/13-budget/)** | `.../deploy/budget` | `modules/budget` | — | Project-wide & service-scoped billing budgets with forecasted spend alerts |
-| **[14-monitoring](./deploy/14-monitoring/)** | `.../deploy/monitoring` | `modules/monitoring` | — | Email/Slack notification channels + alert, SLO, metric, and dashboard templates |
+| **[07-redis](./deploy/07-redis/)** | `.../deploy/redis` | `modules/cloud_redis` | `01-network` | Managed Memorystore Redis with private VPC + TLS (`SERVER_AUTHENTICATION`, `auth_enabled = false` default so no `auth_string` is stored in state) (`enable_redis`) |
+| **[08-vms](./deploy/08-vms/)** | `.../deploy/vms` | `modules/compute_vm` | `01-network`, `02-security`, `05-iam` | App, DB, RabbitMQ (+ unmanaged IG), Redis, Monitoring VMs with mandatory least-privilege `vm-workload-sa` (blocks Default Compute SA), IAP SSH, OS Login, daily disk snapshots |
+| **[09-gke](./deploy/09-gke/)** | `.../deploy/gke` | `modules/gke/cluster` | `01-network`, `02-security`, `05-iam` | GKE cluster & multi-zone node pools (GCP provider only), Dataplane V2, mandatory `gke-node-sa` (blocks Default Compute SA), Secret Manager CSI, DNS CP, Cost Allocation |
+| **[10-gke-addons](./deploy/10-gke-addons/)** | `.../deploy/gke-addons` | `modules/gke/internals`, `modules/gke/helm` *(+ `otel-collector`)*, `modules/gke/kyverno` | `09-gke` | In-cluster workloads isolated from cluster state: **Non-root NGINX Ingress**, **Pinned ArgoCD + Rollouts** (zero-state-secret GSM CSI), **Read-Only RBAC & Scoped NetPol**, **Pinned OpenTelemetry Collector**, **Pinned Kyverno** |
+| **[11-load-balancer](./deploy/11-load-balancer/)** | `.../deploy/load-balancer` | `modules/load_balancer` | `08-vms` *(if RMQ)* | Global Classic HTTPS LB with Google-managed SSL certificate (zero private keys in state), multi-zone GKE NEG backends (NGINX, ArgoCD), RabbitMQ UI routing (`enable_lb`) |
+| **[12-firebase](./deploy/12-firebase/)** | `.../deploy/firebase` | `modules/firebase` | — | Generic Firebase project, template Android/Apple apps, App Check, Test Lab bucket, default-deny `firestore.rules` |
+| **[13-storage](./deploy/13-storage/)** | `.../deploy/storage` | `modules/cloud_storage` | `02-security` *(if SOC2)* | Hardened GCS buckets (UBLA, enforced PAP, versioning, 7-day soft delete, lifecycle, additive IAM) |
+| **[14-budget](./deploy/14-budget/)** | `.../deploy/budget` | `modules/budget` | — | Project-wide & service-scoped billing budgets with forecasted spend alerts |
+| **[15-monitoring](./deploy/15-monitoring/)** | `.../deploy/monitoring` | `modules/monitoring` | — | Email/Slack notification channels + alert, SLO, metric, and dashboard templates |
 
 *(An additional standalone org-level module, [modules/org_policies](./modules/org_policies/), is included for organizations managing Org Policies and Access Context Manager policies in a separate org-scoped state.)*
 
 ---
 
-## Inside `deploy/09-gke/` (GKE Add-Ons & Local Helm Charts)
+## Inside `deploy/09-gke/` & `deploy/10-gke-addons/` (Cluster vs. In-Cluster Add-Ons)
 
-All Kubernetes platform add-ons are controlled through feature flags in [deploy/09-gke/terraform.tfvars.example](./deploy/09-gke/terraform.tfvars.example) and backed by submodules under [modules/gke/](./modules/gke/):
+Cluster infrastructure (`deploy/09-gke/`, GCP provider only) is cleanly separated from in-cluster Kubernetes/Helm workloads (`deploy/10-gke-addons/`, reading cluster credentials from `09-gke` remote state). Feature flags live in [deploy/09-gke/terraform.tfvars.example](./deploy/09-gke/terraform.tfvars.example) and [deploy/10-gke-addons/terraform.tfvars.example](./deploy/10-gke-addons/terraform.tfvars.example):
 
-| Feature | Toggle in `deploy/09-gke/terraform.tfvars` | Module & Chart Path |
+| Feature | Layer & Toggle | Module & Chart Path |
 | :--- | :--- | :--- |
-| **GKE Cluster & Node Pools** | `enable_gke = true` | `modules/gke/cluster/` |
-| **Namespaces, Multi-Zone NEGs & GSM Secrets** | `enable_gke_internals = true` | `modules/gke/internals/` |
-| **Default NGINX Ingress** | `enable_helm = true` | `modules/gke/helm/` → `modules/gke/helm/helm/default-ingress-nginx/` |
-| **Cluster RBAC & Network Policies** | `enable_helm = true` | `modules/gke/helm/` → `modules/gke/helm/helm/cluster-infra-mgmt/` |
-| **ArgoCD & Argo Rollouts** *(+ Dex SSO & CI account)* | `enable_helm = true`, `enable_argocd = true` | `modules/gke/helm/` → `modules/gke/helm/helm/argocd/` |
-| **OpenTelemetry Collector** *(Cloud Trace tail sampling)* | `enable_helm = true`, `enable_otel_collector = true` | `modules/gke/helm/otel-collector/` |
-| **Kyverno Policy Engine & PSS Policies** | `enable_kyverno = true` (`kyverno_mode = "audit"`) | `modules/gke/kyverno/` → `modules/gke/helm/helm/kyverno-policies/` |
+| **GKE Cluster & Node Pools** | `09-gke`: `enable_gke = true` | `modules/gke/cluster/` |
+| **Namespaces, Multi-Zone NEGs & GSM Secret Containers + WIF SA** | `10-gke-addons`: `enable_gke_addons = true`, `enable_gke_internals = true` | `modules/gke/internals/` |
+| **Default NGINX Ingress** *(non-root Restricted-PSS)* | `10-gke-addons`: `enable_helm = true` | `modules/gke/helm/` → `modules/gke/helm/helm/default-ingress-nginx/` |
+| **Cluster RBAC & Scoped Network Policies** | `10-gke-addons`: `enable_helm = true` | `modules/gke/helm/` → `modules/gke/helm/helm/cluster-infra-mgmt/` |
+| **ArgoCD (`7.9.1`) & Argo Rollouts (`2.43.12`)** *(+ GKE GSM CSI, Dex SSO & CI account)* | `10-gke-addons`: `enable_helm = true`, `enable_argocd = true` | `modules/gke/helm/` → `modules/gke/helm/helm/argocd/` |
+| **OpenTelemetry Collector (`0.93.1`)** *(Cloud Trace tail sampling)* | `10-gke-addons`: `enable_helm = true`, `enable_otel_collector = true` | `modules/gke/helm/otel-collector/` |
+| **Kyverno (`3.9.2`) & PSS Policies** | `10-gke-addons`: `enable_kyverno = true` (`kyverno_mode = "Audit"`) | `modules/gke/kyverno/` → `modules/gke/helm/helm/kyverno-policies/` |
 
 ---
 
@@ -96,7 +97,7 @@ All Kubernetes platform add-ons are controlled through feature flags in [deploy/
 cd bootstrap
 cp terraform.tfvars.example terraform.tfvars
 # Edit terraform.tfvars with your project_id, bucket_name, github_owner, and github_infra_repo
-terraform init
+terraform init -lockfile=readonly
 terraform apply
 ```
 
@@ -109,7 +110,7 @@ Configure the resulting outputs as **GitHub Repository / Environment Variables**
 Uncomment `backend "gcs"` in [bootstrap/backend.tf](./bootstrap/backend.tf) and migrate bootstrap state to GCS:
 
 ```bash
-terraform init -migrate-state -backend-config="bucket=YOUR_STATE_BUCKET_NAME"
+terraform init -lockfile=readonly -migrate-state -backend-config="bucket=YOUR_STATE_BUCKET_NAME"
 ```
 
 ### Step 1: Configure Shared Settings & Initialize `./deploy/`
@@ -121,7 +122,7 @@ cp common.tfvars.example common.tfvars
 # and set enable_<layer> = true for the layers you want to deploy.
 
 # Copy every layer's terraform.tfvars.example -> terraform.tfvars (gitignored),
-# sync shared values from common.tfvars, and run `terraform init` on all layers:
+# sync shared values from common.tfvars, and run `terraform init -lockfile=readonly` on all layers:
 ./init.sh --bootstrap-examples
 ```
 
@@ -131,7 +132,7 @@ cp common.tfvars.example common.tfvars
 ```bash
 cd deploy
 # Edit any layer-specific terraform.tfvars (for example, enable_argocd / enable_kyverno /
-# enable_otel_collector inside deploy/09-gke/terraform.tfvars)
+# enable_otel_collector inside deploy/10-gke-addons/terraform.tfvars)
 ./runner.sh plan
 ./runner.sh apply
 ```
@@ -147,13 +148,16 @@ terraform apply
 
 ---
 
-## Local Verification & Data-Leak Checks
+## Local Verification, Supply-Chain & Data-Leak Checks
 
-Run formatting, leak checks, and offline unit tests (zero GCP credentials required):
+Run formatting, leak checks, Trivy secret + IaC misconfiguration scans, TFLint, and offline unit tests (zero GCP credentials required):
 
 ```bash
 terraform fmt -check -recursive bootstrap deploy modules
 bash ./scripts/check_leaks.sh
+trivy fs --scanners secret --exit-code 1 .
+trivy config --severity HIGH,CRITICAL --exit-code 1 .
+tflint --init --config="$(pwd)/.tflint.hcl" && tflint --recursive --config="$(pwd)/.tflint.hcl"
 sh ./scripts/run_tests.sh
 ```
 

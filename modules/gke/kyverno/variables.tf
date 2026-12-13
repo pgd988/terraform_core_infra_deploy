@@ -4,14 +4,20 @@ variable "enable_kyverno" {
   default     = false
 }
 
-variable "kyverno_mode" {
-  description = "Kyverno policy validation mode: audit or enforce."
+variable "kyverno_chart_version" {
+  description = "Pinned Helm chart version for kyverno."
   type        = string
-  default     = "audit"
+  default     = "3.9.2"
+}
+
+variable "kyverno_mode" {
+  description = "Kyverno v1 policy validationFailureAction: Audit or Enforce."
+  type        = string
+  default     = "Audit"
 
   validation {
-    condition     = contains(["audit", "enforce", "Audit", "Enforce"], var.kyverno_mode)
-    error_message = "kyverno_mode must be audit or enforce."
+    condition     = contains(["Audit", "Enforce", "audit", "enforce"], var.kyverno_mode)
+    error_message = "kyverno_mode must be Audit or Enforce."
   }
 }
 

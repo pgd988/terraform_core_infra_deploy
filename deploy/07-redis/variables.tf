@@ -51,7 +51,8 @@ variable "transit_encryption_mode" {
   default = "SERVER_AUTHENTICATION"
 }
 
-variable "store_auth_in_secret_manager" {
-  type    = bool
-  default = false
+variable "auth_enabled" {
+  description = "Enable Memorystore Redis AUTH (defaults to false to avoid storing auth_string in Terraform state; relies on private VPC + TLS)."
+  type        = bool
+  default     = false
 }

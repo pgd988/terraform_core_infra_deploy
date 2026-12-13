@@ -124,8 +124,18 @@ resource "kubernetes_namespace_v1" "argo_rollouts_ns" {
   }
 }
 
+# ==============================================================================
+# Zero-State-Secret ArgoCD Credential Architecture (GSM Containers + CSI + WIF)
+#
+# Terraform provisions ONLY empty Secret Manager containers and a least-privilege
+# Workload Identity Service Account. Secret payloads are added out-of-band and
+# synced at runtime by the GKE Secret Manager CSI Driver (SecretProviderClass)
+# so private keys and OAuth client secrets NEVER enter Terraform state.
+# ==============================================================================
+
 resource "google_secret_manager_secret" "argocd_ssh_key" {
   count     = var.enable_argocd ? 1 : 0
+  project   = var.project_id
   secret_id = "argocd-git-ssh-key"
   labels    = var.labels
 
@@ -134,50 +144,49 @@ resource "google_secret_manager_secret" "argocd_ssh_key" {
   }
 }
 
-data "google_secret_manager_secret_version" "argocd_ssh_key_version" {
-  count   = var.enable_argocd && var.argocd_ssh_key_ready ? 1 : 0
-  secret  = google_secret_manager_secret.argocd_ssh_key[0].secret_id
-  version = "latest"
-}
+resource "google_secret_manager_secret" "argocd_oauth_client_secret" {
+  count     = var.enable_argocd && var.enable_argocd_oauth ? 1 : 0
+  project   = var.project_id
+  secret_id = "argocd-oauth-client-secret"
+  labels    = var.labels
 
-resource "kubernetes_secret_v1" "argocd_repo_creds" {
-  count = var.enable_internals && var.enable_argocd && var.argocd_ssh_key_ready ? 1 : 0
-
-  metadata {
-    name      = "argocd-repo-creds"
-    namespace = kubernetes_namespace_v1.argocd_ns[0].metadata[0].name
-    labels = {
-      "argocd.argoproj.io/secret-type" = "repo-creds"
-      managed-by                       = "terraform"
-    }
-  }
-
-  data = {
-    type          = "git"
-    url           = dirname(var.argocd_git_repo_url)
-    sshPrivateKey = data.google_secret_manager_secret_version.argocd_ssh_key_version[0].secret_data
+  replication {
+    auto {}
   }
 }
 
-data "google_secret_manager_secret_version" "argocd_oauth_client_secret_version" {
-  count   = var.enable_argocd && var.argocd_oauth_ready ? 1 : 0
-  secret  = "argocd-oauth-client-secret"
-  version = "latest"
+resource "google_service_account" "argocd_secrets_sa" {
+  count        = var.enable_argocd ? 1 : 0
+  project      = var.project_id
+  account_id   = "argocd-secrets-sa"
+  display_name = "ArgoCD Secret Manager CSI Service Account"
+  description  = "Least-privilege SA used by ArgoCD pods via GKE Workload Identity to mount secrets from GSM"
 }
 
-resource "kubernetes_secret_v1" "argocd_oauth_secret" {
-  count = var.enable_internals && var.enable_argocd && var.argocd_oauth_ready ? 1 : 0
+resource "google_secret_manager_secret_iam_member" "argocd_ssh_key_accessor" {
+  count     = var.enable_argocd ? 1 : 0
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.argocd_ssh_key[0].secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.argocd_secrets_sa[0].email}"
+}
 
-  metadata {
-    name      = "argocd-oauth-secret"
-    namespace = kubernetes_namespace_v1.argocd_ns[0].metadata[0].name
-    labels = {
-      "app.kubernetes.io/part-of" = "argocd"
-      managed-by                  = "terraform"
-    }
-  }
+resource "google_secret_manager_secret_iam_member" "argocd_oauth_secret_accessor" {
+  count     = var.enable_argocd && var.enable_argocd_oauth ? 1 : 0
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.argocd_oauth_client_secret[0].secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.argocd_secrets_sa[0].email}"
+}
 
-  data = {
-    clientSecret = data.google_secret_manager_secret_version.argocd_oauth_client_secret_version[0].secret_data
-  }
+resource "google_service_account_iam_member" "argocd_workload_identity" {
+  for_each = var.enable_argocd ? toset([
+    "argocd-repo-server",
+    "argocd-server",
+    "argocd-dex-server"
+  ]) : toset([])
+
+  service_account_id = google_service_account.argocd_secrets_sa[0].name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "serviceAccount:${var.project_id}.svc.id.goog[argocd/${each.key}]"
 }

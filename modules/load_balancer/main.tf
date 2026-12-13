@@ -1,39 +1,30 @@
 # ==========================================
-# SSL Certificate Generation (Self-Signed Template)
+# Google-Managed SSL Certificate (Zero Private Keys in Terraform State)
 # ==========================================
 
-resource "tls_private_key" "lb_key" {
-  count     = var.create_lb ? 1 : 0
-  algorithm = "RSA"
-  rsa_bits  = 2048
+locals {
+  gke_zones = length(var.neg_zones) > 0 ? var.neg_zones : [var.zone]
+
+  ssl_domains = distinct(compact(concat(
+    [var.main_domain],
+    var.enable_argocd ? [var.argocd_domain] : [],
+    var.enable_rmq_vm ? [var.rmq_admin_domain] : [],
+    var.additional_ssl_domains
+  )))
 }
 
-resource "tls_self_signed_cert" "lb_cert" {
-  count           = var.create_lb ? 1 : 0
-  private_key_pem = tls_private_key.lb_key[0].private_key_pem
+resource "google_compute_managed_ssl_certificate" "default" {
+  count   = var.create_lb ? 1 : 0
+  project = var.project_id
+  name    = "${var.lb_name}-managed-cert"
 
-  subject {
-    common_name         = var.main_domain
-    organization        = "Example Organization"
-    organizational_unit = var.lb_cert_trigger
+  managed {
+    domains = local.ssl_domains
   }
 
-  validity_period_hours = 8760
-
-  allowed_uses = [
-    "key_encipherment",
-    "digital_signature",
-    "server_auth",
-  ]
-}
-
-resource "google_compute_ssl_certificate" "default" {
-  count       = var.create_lb ? 1 : 0
-  project     = var.project_id
-  name        = "self-signed-lb-cert"
-  description = "Self-signed certificate for the Classic HTTPS Load Balancer"
-  private_key = tls_private_key.lb_key[0].private_key_pem
-  certificate = tls_self_signed_cert.lb_cert[0].cert_pem
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 # ==========================================
@@ -64,7 +55,7 @@ resource "google_compute_target_https_proxy" "https_proxy" {
   project          = var.project_id
   name             = "app-https-proxy"
   url_map          = google_compute_url_map.url_map[0].id
-  ssl_certificates = [google_compute_ssl_certificate.default[0].id]
+  ssl_certificates = [google_compute_managed_ssl_certificate.default[0].id]
 }
 
 resource "google_compute_global_forwarding_rule" "https_forwarding_rule" {
@@ -80,10 +71,6 @@ resource "google_compute_global_forwarding_rule" "https_forwarding_rule" {
 # ==========================================
 # Multi-Zone NEG Backends & Declarative Routing
 # ==========================================
-
-locals {
-  gke_zones = length(var.neg_zones) > 0 ? var.neg_zones : [var.zone]
-}
 
 resource "google_compute_backend_service" "ingress_nginx_backend" {
   count                 = var.create_lb && var.enable_helm ? 1 : 0

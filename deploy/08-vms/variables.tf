@@ -106,3 +106,33 @@ variable "vm_boot_disk_sizes" {
     monitoring = 50
   }
 }
+
+variable "vm_service_account_name" {
+  description = "Default least-privilege Service Account ID created in 05-iam for Compute Engine VMs."
+  type        = string
+  default     = "vm-workload-sa"
+}
+
+variable "vm_service_account_emails" {
+  description = "Optional per-role dedicated Service Account email overrides (keys: app, db, rmq, redis, monitoring)."
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition = alltrue([
+      for email in values(var.vm_service_account_emails) :
+      trimspace(email) != "" && !endswith(lower(trimspace(email)), "-compute@developer.gserviceaccount.com")
+    ])
+    error_message = "vm_service_account_emails must not contain empty values or the Default Compute Engine Service Account."
+  }
+}
+
+variable "vm_service_account_scopes" {
+  description = "Least-privilege OAuth scopes for VM Service Accounts."
+  type        = list(string)
+  default = [
+    "https://www.googleapis.com/auth/logging.write",
+    "https://www.googleapis.com/auth/monitoring.write",
+    "https://www.googleapis.com/auth/devstorage.read_only"
+  ]
+}

@@ -41,5 +41,14 @@ variable "service_accounts_with_roles" {
         "roles/stackdriver.resourceMetadata.writer"
       ]
     }
+    vm-workload-sa = {
+      display_name = "Compute VM Least-Privilege SA"
+      description  = "Dedicated Service Account for Compute Engine VMs (replaces default Compute SA)"
+      roles = [
+        "roles/logging.logWriter",
+        "roles/monitoring.metricWriter",
+        "roles/stackdriver.resourceMetadata.writer"
+      ]
+    }
   }
 }

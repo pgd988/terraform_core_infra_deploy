@@ -1,5 +1,8 @@
-# Network Policy for the apps namespace
-# Default deny with exceptions for intra-namespace, DNS, and GCP Load Balancer traffic
+# Network Policy for the application namespace
+# Enforces default-deny Ingress and Egress with explicit, scoped exceptions:
+#   - Ingress: intra-namespace pods, default-ingress-nginx in its actual namespace, and GCP LB/NEG ranges
+#   - Egress:  kube-dns strictly in kube-system, intra-namespace pods, OpenTelemetry Collector,
+#              private VPC data services (Cloud SQL / Redis / RabbitMQ), and HTTPS (443) for GCP APIs
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -19,7 +22,7 @@ spec:
     # Allow traffic from pods within the same namespace
     - from:
         - podSelector: {}
-    # Allow GCP Load Balancer health checks and NEG traffic
+    # Allow GCP Load Balancer health checks and standalone NEG traffic
     - from:
         - ipBlock:
             cidr: 130.211.0.0/22
@@ -29,18 +32,20 @@ spec:
             cidr: 209.85.152.0/22
         - ipBlock:
             cidr: 209.85.204.0/22
-    # Allow traffic from the default-ingress-nginx in the default namespace
+    # Allow traffic from default-ingress-nginx in its configured namespace
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: default
+              kubernetes.io/metadata.name: {{ .Values.ingressNamespace | default .Values.appNamespace }}
           podSelector:
             matchLabels:
               app: default-nginx-nginx
   egress:
-    # Allow DNS resolution (kube-dns / CoreDNS)
+    # Allow DNS resolution strictly to kube-dns / CoreDNS inside kube-system
     - to:
-        - namespaceSelector: {}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
           podSelector:
             matchLabels:
               k8s-app: kube-dns
@@ -49,24 +54,47 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # Allow traffic to pods within the same namespace
+    # Allow pod-to-pod traffic within the same namespace
     - to:
         - podSelector: {}
-    # Allow responses back to GCP Load Balancer ranges
-    - to:
-        - ipBlock:
-            cidr: 130.211.0.0/22
-        - ipBlock:
-            cidr: 35.191.0.0/16
-        - ipBlock:
-            cidr: 209.85.152.0/22
-        - ipBlock:
-            cidr: 209.85.204.0/22
-    # Allow traffic to the default-ingress-nginx in the default namespace
+    # Allow OTLP trace export to OpenTelemetry Collector in the opentelemetry namespace
     - to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: default
-          podSelector:
-            matchLabels:
-              app: default-nginx-nginx
+              kubernetes.io/metadata.name: opentelemetry
+      ports:
+        - protocol: TCP
+          port: 4317
+        - protocol: TCP
+          port: 4318
+    # Allow internal VPC data services (PostgreSQL 5432, Redis 6379, RabbitMQ 5672/5671)
+    - to:
+        - ipBlock:
+            cidr: 10.0.0.0/8
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 6379
+        - protocol: TCP
+          port: 5671
+        - protocol: TCP
+          port: 5672
+    # Allow HTTPS (443) for Google Cloud APIs & external TLS endpoints (blocks link-local metadata bypass)
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+    # Allow GKE Workload Identity local node metadata server (intercepted by GKE_METADATA)
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 988

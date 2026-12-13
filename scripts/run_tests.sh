@@ -43,7 +43,11 @@ for dir in ${TEST_DIRS}; do
   test_rc=0
   (
     cd "${ROOT_DIR}/${dir}"
-    terraform init -backend=false -input=false >/dev/null 2>&1 || true
+    if [ -f ".terraform.lock.hcl" ]; then
+      terraform init -backend=false -input=false -lockfile=readonly >/dev/null
+    else
+      terraform init -backend=false -input=false >/dev/null
+    fi
     terraform test
   ) || test_rc=$?
 

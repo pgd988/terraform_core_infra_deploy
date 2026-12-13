@@ -19,24 +19,35 @@ This document summarizes the architectural patterns and security conventions use
 
 ---
 
-## 3. Multi-State Isolation & Dynamic Backend Prefixing
+## 3. Multi-State Isolation, Provider Separation & Supply-Chain Pinning
 
 - **Day-0 Bootstrap (`bootstrap/`)**: Solves the chicken-and-egg problem by creating the hardened GCS state bucket locally, then migrating bootstrap state via `terraform init -migrate-state`.
-- **Topological Layer Decomposition (`deploy/00-*` through `deploy/14-*`)**: Reduces blast radius, avoids lock contention, and allows independent incremental changes.
+- **Topological Layer Decomposition (`deploy/00-*` through `deploy/15-*`)**: Reduces blast radius, avoids lock contention, and allows independent incremental changes.
+- **No Provider-in-Same-State Anti-Pattern**: GKE cluster provisioning (`deploy/09-gke/`, GCP provider only) is isolated from in-cluster Kubernetes/Helm add-ons (`deploy/10-gke-addons/`), which reads cluster endpoint and CA certificate from `09-gke` remote state — guaranteeing clean greenfield applies without stale-token workarounds.
+- **Committed Root Lockfiles, `-lockfile=readonly` & No Automatic Upgrades**: Every root module (`bootstrap/`, `deploy/00-*`–`15-*`, `modules/org_policies/`) commits a cross-platform `.terraform.lock.hcl` (`linux_amd64`, `darwin_arm64`, `darwin_amd64`). All `terraform init` calls in CI, `deploy/init.sh`, `deploy/runner.sh`, and root tests enforce `-lockfile=readonly` with zero automatic `-upgrade` runs (`deploy/init.sh` explicitly rejects `-upgrade`). Provider upgrades are performed only intentionally via `terraform init -upgrade && terraform providers lock -platform=linux_amd64 -platform=darwin_arm64 -platform=darwin_amd64` and reviewed in PRs. All Terraform configs require `>= 1.7.0` (matching `mock_provider` unit tests), bound providers with pessimistic constraints (`~> 6.15`, `~> 3.6`, `~> 2.23`, `~> 2.11`), and pin every remote Helm chart (`argo-cd`, `argo-rollouts`, `kyverno`, `opentelemetry-collector`).
+- **Hardened CI Supply Chain**: `.github/workflows/terraform.yml` pins every third-party GitHub Action to an immutable 40-character commit SHA and enforces `terraform fmt -check`, `scripts/check_leaks.sh`, Trivy secret + IaC misconfiguration (`HIGH,CRITICAL`) scans, TFLint (`.tflint.hcl` + Google ruleset), `-lockfile=readonly` validation, and offline `terraform test` runs.
 - **Dynamic Prefixes**: `deploy/init.sh` and `deploy/runner.sh` compute `terraform/state/deploy/<layer>` automatically from `STATE_BUCKET` / `deploy/common.tfvars`.
 
 ---
 
-## 4. Storage & Secret Hygiene Defaults
+## 4. Storage & Zero-State-Secret Hygiene
 
 - **Cloud Storage (`modules/cloud_storage`)**: Enforces Uniform Bucket-Level Access (UBLA), `public_access_prevention = "enforced"`, object versioning, 7-day soft delete, optional CMEK, and additive `google_storage_bucket_iam_member` bindings.
-- **Secret Manager (`modules/secret_manager`)**: Terraform provisions **empty secret containers** and IAM `secretAccessor` bindings only; secret payloads are added out-of-band (GCP Console / CLI) so plaintext credentials never enter Terraform state.
+- **Zero Plaintext Secrets in Terraform State**:
+  - **Secret Manager (`modules/secret_manager`, `modules/gke/internals`, `modules/cloud_redis`)**: Terraform provisions **empty secret containers** and resource-level `secretAccessor` bindings only — never `google_secret_manager_secret_version` or `kubernetes_secret_v1` populated from `data.google_secret_manager_secret_version`. Secret payloads are populated out-of-band (GCP Console / CLI) and mounted at runtime via the GKE Secret Manager CSI Driver (`SecretProviderClass` with Workload Identity `argocd-secrets-sa`) or External Secrets Operator.
+  - **Load Balancer TLS (`modules/load_balancer`)**: Uses `google_compute_managed_ssl_certificate` rather than `tls_private_key`, ensuring zero TLS private keys are ever stored in Terraform state.
+  - **Memorystore Redis (`modules/cloud_redis`)**: Defaults `auth_enabled = false` over private VPC with `SERVER_AUTHENTICATION` TLS so `auth_string` is not written to state; if `auth_enabled = true`, only an empty GSM container is provisioned.
+- **Zero Binary `tfplan` CI Artifacts**: Binary `tfplan` files serialize short-lived provider OAuth2 access tokens and sensitive resource attributes. `deploy/runner.sh plan` writes only a human-readable `raw_plan.log`, GitHub Actions uploads only `raw_plan.log` (`retention-days: 1`), and `deploy/runner.sh apply` creates an ephemeral per-layer plan right before apply and immediately deletes it afterwards.
 - **Template Sanitization**: Only `*.tfvars.example` files are committed. Real `*.tfvars`, `*.tfstate*`, `*tfplan*`, and key material are gitignored and actively rejected by `scripts/check_leaks.sh` and Trivy secret scanning in GitHub Actions.
 
 ---
 
-## 5. Multi-Zone GKE Standalone NEGs & GitOps Guardrails
+## 5. Least-Privilege Workload Identity, GKE & GitOps Guardrails
 
+- **No Default Compute Engine SA Fallback**: Both `modules/compute_vm` and `modules/gke/cluster` require an explicit dedicated Service Account email (`vm-workload-sa` / `gke-node-sa` from `05-iam`), reject empty values or `*-compute@developer.gserviceaccount.com` via Terraform variable validation, and default to narrow least-privilege OAuth scopes instead of `cloud-platform`.
+- **Kubernetes RBAC, Kyverno & NetworkPolicy Hardening**:
+  - `cluster-infra-mgmt` restricts `devops-cluster-role` to strictly read-only verbs (`get`, `list`, `watch`, excluding `secrets` and `pods/exec`) and scopes app `NetworkPolicy` ingress/egress explicitly (matching `default-ingress-nginx` in `ingressNamespace`, DNS to `kube-system` only, OTel `4317`/`4318`, internal DB/Redis/RMQ, HTTPS `443` excluding `169.254.0.0/16`, and GKE Workload Identity metadata `169.254.169.254/32`).
+  - `kyverno-policies` defaults to `Audit` (`kyverno_mode = "Audit"` / `"Enforce"`), excludes GKE/platform system namespaces, enforces non-root across `containers`/`initContainers`/`ephemeralContainers` with `anyPattern`, disallows `:latest` tags while permitting `@sha256:` digests, and requires resource limits.
+  - `default-ingress-nginx` runs pinned unprivileged `nginxinc/nginx-unprivileged:1.27-alpine` on port `8080` with Restricted Pod Security Standards (`runAsNonRoot`, dropped `ALL` capabilities, `RuntimeDefault` seccomp).
 - **Multi-Zone NEG Annotations**: On multi-zonal GKE clusters, services exposed to the Global HTTPS Load Balancer MUST include `"zones": [...]` in `cloud.google.com/neg` so NEGs exist in every node zone referenced by backend services.
-- **Saved-Plan Token Expiry Handling**: Kubernetes and Helm providers serialize short-lived GCP OAuth2 tokens inside saved `tfplan` files. `deploy/runner.sh` detects `09-gke` plans older than 30 minutes and regenerates them automatically before apply.
 - **Read-Only `kubectl` Convention**: Treat `kubectl` as read-only for inspection (`get`, `describe`, `logs`) and manage cluster changes declaratively via Terraform and ArgoCD GitOps.

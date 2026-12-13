@@ -21,10 +21,10 @@ enable_soc2_compliance = false
 #
 # Note: Sub-feature toggles inside a layer live in that layer's own
 # terraform.tfvars (copied from terraform.tfvars.example), e.g.:
-#   - deploy/09-gke/terraform.tfvars: enable_helm (default-ingress-nginx & RBAC),
+#   - deploy/10-gke-addons/terraform.tfvars: enable_helm (default-ingress-nginx & RBAC),
 #     enable_argocd, enable_kyverno, enable_otel_collector
 #   - deploy/08-vms/terraform.tfvars: enable_app_vm, enable_db_vm, enable_rmq_vm, ...
-#   - deploy/11-firebase/terraform.tfvars: enable_test_lab, enable_firestore_rules, ...
+#   - deploy/12-firebase/terraform.tfvars: enable_test_lab, enable_firestore_rules, ...
 # ==============================================================================
 enable_project_services  = true
 enable_network           = true
@@ -36,6 +36,7 @@ enable_cloud_sql         = false
 enable_redis             = false
 enable_vms               = false
 enable_gke               = false
+enable_gke_addons        = false
 enable_lb                = false
 enable_firebase          = false
 enable_storage           = false

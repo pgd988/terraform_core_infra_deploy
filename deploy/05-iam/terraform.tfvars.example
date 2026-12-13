@@ -13,6 +13,14 @@ region     = "europe-west1"
 #       "roles/stackdriver.resourceMetadata.writer"
 #     ]
 #   }
+#   vm-workload-sa = {
+#     display_name = "Compute VM Least-Privilege SA"
+#     roles = [
+#       "roles/logging.logWriter",
+#       "roles/monitoring.metricWriter",
+#       "roles/stackdriver.resourceMetadata.writer"
+#     ]
+#   }
 #   example-backend-sa = {
 #     display_name = "Example Microservice Backend SA"
 #     roles = [

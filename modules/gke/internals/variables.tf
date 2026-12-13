@@ -1,3 +1,8 @@
+variable "project_id" {
+  description = "The GCP project ID (used for Secret Manager containers and Workload Identity bindings)."
+  type        = string
+}
+
 variable "enable_internals" {
   description = "Enable internal Kubernetes namespaces and services."
   type        = bool
@@ -5,7 +10,7 @@ variable "enable_internals" {
 }
 
 variable "enable_argocd" {
-  description = "Enable ArgoCD namespace, NEG service, and secret resources."
+  description = "Enable ArgoCD namespace, NEG service, and empty GSM secret containers."
   type        = bool
   default     = false
 }
@@ -16,28 +21,10 @@ variable "app_namespace" {
   default     = "app-namespace"
 }
 
-variable "argocd_ssh_key_ready" {
-  description = "Set true only after manually adding the SSH private key version to Secret Manager."
-  type        = bool
-  default     = false
-}
-
 variable "enable_argocd_oauth" {
-  description = "Enable ArgoCD OAuth secret sync."
+  description = "Provision empty GSM container and IAM binding for ArgoCD OAuth client secret."
   type        = bool
   default     = false
-}
-
-variable "argocd_oauth_ready" {
-  description = "Set true only after manually adding the OAuth client secret version to Secret Manager."
-  type        = bool
-  default     = false
-}
-
-variable "argocd_git_repo_url" {
-  description = "Git repository URL for ArgoCD bootstrap."
-  type        = string
-  default     = "git@github.com:your-org/your-gitops-repo.git"
 }
 
 variable "labels" {

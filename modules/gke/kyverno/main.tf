@@ -4,6 +4,7 @@ resource "helm_release" "kyverno" {
   name             = "kyverno"
   repository       = "https://kyverno.github.io/kyverno/"
   chart            = "kyverno"
+  version          = var.kyverno_chart_version
   namespace        = "kyverno"
   create_namespace = true
   cleanup_on_fail  = true
@@ -29,7 +30,7 @@ resource "helm_release" "kyverno_policies" {
 
   set {
     name  = "mode"
-    value = var.kyverno_mode
+    value = title(lower(var.kyverno_mode))
   }
 
   depends_on = [
